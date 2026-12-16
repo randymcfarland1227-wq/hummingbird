@@ -269,7 +269,10 @@ export const KEY_MIN_NOTES = 8;
 export const KEY_MIN_PCS = 5;
 
 // Rank all 24 keys against the notes heard so far.
-export function estimateKey(notes) {
+// How sharply a lead in score turns into a lead in likelihood (tuned on sung test melodies).
+export const KEY_TEMP = 15;
+
+export function estimateKey(notes, temp = KEY_TEMP) {
   const pcs = new Set(notes.map((n) => pcOf(n.midi)));
   const needNotes = Math.max(0, KEY_MIN_NOTES - notes.length);
   const needPcs = Math.max(0, KEY_MIN_PCS - pcs.size);
@@ -312,7 +315,10 @@ export function estimateKey(notes) {
     if (rest[relative.tonic] > rest[best.tonic] * 1.25) {
       keys.splice(keys.indexOf(relative), 1);
       keys.unshift(relative);
+      // The phrase endings outvote the profiles, so the two trade places, scores included.
+      [best.score, relative.score] = [relative.score, best.score];
       [best, relative] = [relative, best];
+      keys.sort((a, b) => b.score - a.score);
     }
   }
   const rival = keys.find((k) => k !== best && k !== relative);
@@ -328,7 +334,13 @@ export function estimateKey(notes) {
     if (k === relative || best.score - k.score > 0.1) continue;
     alts.push({ ...k, why: 'close' });
   }
-  return { ready: true, best, confidence, alts, keys: keys.slice(0, 6), heard: notes.length, histogram: h };
+  // Likelihood of each key: a softmax over the scores.
+  const top = keys[0].score;
+  const ex = keys.map((k) => Math.exp((k.score - top) * temp));
+  const sum = ex.reduce((a, b) => a + b, 0);
+  keys.forEach((k, i) => { k.p = ex[i] / sum; });
+  const ranked = keys.slice(0, 5).map((k) => ({ tonic: k.tonic, mode: k.mode, p: k.p }));
+  return { ready: true, best, confidence, alts, keys: keys.slice(0, 6), top: ranked, heard: notes.length, histogram: h };
 }
 
 // ---------------------------------------------------------------- chords
@@ -541,7 +553,7 @@ export function analyzeTrack(track, duration) {
     notes: notes.map((n) => ({ s: +n.start.toFixed(3), e: +n.end.toFixed(3), m: n.midi, c: n.cents })),
     tuning: Math.round((notes.tuning ?? 0) * 100),
     key: key.ready
-      ? { tonic: key.best.tonic, mode: key.best.mode, confidence: key.confidence, alts: key.alts.map((a) => ({ tonic: a.tonic, mode: a.mode, why: a.why })) }
+      ? { tonic: key.best.tonic, mode: key.best.mode, confidence: key.confidence, alts: key.alts.map((a) => ({ tonic: a.tonic, mode: a.mode, why: a.why })), top: key.top.map((k) => ({ tonic: k.tonic, mode: k.mode, p: +k.p.toFixed(3) })) }
       : { needed: key.needed },
     tempo: tempo.bpm ? { bpm: tempo.bpm, confidence: tempo.confidence, alt: tempo.alt, phase: +tempo.phase.toFixed(3) } : { needed: tempo.needed },
     sketch: sketch.map((b) => ({ s: +b.start.toFixed(2), e: +b.end.toFixed(2), r: b.chord?.roman ?? null, held: b.held, half: !!b.half })),

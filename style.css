@@ -112,6 +112,19 @@ body.embed .brand { visibility: hidden; width: 0; }
 .key-sure.unsure i { background: var(--amber); }
 .key-alt { margin-top: 12px; font-size: 14px; color: var(--muted); line-height: 1.6; }
 .key-alt button { padding: 3px 11px; border-radius: 999px; background: var(--panel-2); font-weight: 600; font-size: 14px; color: var(--ink); margin: 2px 4px 2px 0; }
+.key-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.key-pct { font-size: clamp(26px, 4vw, 34px); font-weight: 800; letter-spacing: -0.02em; background: linear-gradient(90deg, #c4b5fd, var(--teal)); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; }
+.key-pct small { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--muted); -webkit-text-fill-color: var(--muted); text-align: right; margin-top: -2px; }
+.key-pct.pick { font-size: 14px; color: var(--violet); -webkit-text-fill-color: var(--violet); }
+.key-top { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
+.kt { width: 100%; display: grid; grid-template-columns: minmax(7.5em, auto) 1fr 3.2em; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; background: var(--panel-2); color: var(--ink); font-size: 14px; font-weight: 600; text-align: left; transition: background 0.3s, box-shadow 0.3s; }
+.kt.on { background: rgba(167,139,250,0.18); box-shadow: inset 0 0 0 1px rgba(167,139,250,0.55); }
+.kt-name em { display: block; font-style: normal; font-size: 11px; font-weight: 500; color: var(--faint); }
+.kt-bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.06); overflow: hidden; }
+.kt-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--teal)); transition: width 0.5s ease; }
+.kt.on .kt-bar i { box-shadow: 0 0 10px rgba(94,234,212,0.6); }
+.kt-pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.kt.on .kt-pct { color: var(--ink); }
 .key-wait { font-size: 22px; font-weight: 700; color: var(--muted); line-height: 1.2; }
 .key-bar { height: 6px; border-radius: 99px; background: var(--panel-2); margin-top: 12px; overflow: hidden; }
 .key-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--violet), var(--teal)); transition: width 0.4s; }

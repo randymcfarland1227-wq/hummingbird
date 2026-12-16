@@ -1,5 +1,5 @@
 // Runs the clip analysis off the main thread so the page stays smooth.
-import { analyzeClip } from './analysis.js?v=2';
+import { analyzeClip } from './analysis.js?v=3';
 
 self.onmessage = (e) => {
   const { id, samples, sampleRate } = e.data;

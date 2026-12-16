@@ -1,7 +1,7 @@
 import {
   detectPitch, freqToMidi, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
   scalePcs, keyName, noteName, pcName, analyzeTrack, midiToFreq,
-} from './analysis.js?v=2';
+} from './analysis.js?v=3';
 
 // ---------------------------------------------------------------- setup
 
@@ -112,6 +112,8 @@ function fitsLine(pc, key) {
 
 const KEY_WAIT = 8; // notes before a key shows (matches analysis.js)
 
+const pctText = (p) => (p < 0.01 ? '<1%' : `${Math.round(p * 100)}%`);
+
 function keyHtml(info, pinned, needLabel) {
   if (!info.ready && !pinned) {
     const heard = Math.min(info.heard ?? 0, KEY_WAIT);
@@ -120,15 +122,30 @@ function keyHtml(info, pinned, needLabel) {
     return `<div class="key-wait">${esc(msg)}</div><div class="key-bar"><i style="width:${Math.round((heard / KEY_WAIT) * 100)}%"></i></div><p class="tempo-note">${needLabel ? '' : esc(more)}</p>`;
   }
   const key = pinned || info.best;
-  const sure = pinned ? '<div class="key-sure likely"><i></i>Your pick</div>' : `<div class="key-sure ${info.confidence}"><i></i>${CONF[info.confidence]}</div>`;
+  const top = info.top || [];
+  const lead = top.find((k) => sameKey(k, key));
   const rel = relativeOf(key);
-  let html = `<div class="key-name">${esc(keyName(key))}</div>${sure}`;
-  html += `<p class="key-alt">Same notes as <button data-tonic="${rel.tonic}" data-mode="${rel.mode}">${esc(keyName(rel))}</button>`;
-  const others = pinned
-    ? (info.best && !sameKey(info.best, pinned) && !sameKey(info.best, rel) ? [info.best] : [])
-    : (info.alts || []).filter((a) => !sameKey(a, rel));
-  if (others.length) html += `<br>${pinned ? 'I heard' : 'Also close'}: ` + others.map((a) => `<button data-tonic="${a.tonic}" data-mode="${a.mode}">${esc(keyName(a))}</button>`).join('');
-  return html + '</p>';
+  let html = '<div class="key-head">';
+  html += `<div class="key-name">${esc(keyName(key))}</div>`;
+  html += pinned
+    ? '<div class="key-pct pick">Your pick</div>'
+    : lead ? `<div class="key-pct">${pctText(lead.p)}<small>likely</small></div>` : '';
+  html += '</div>';
+  if (top.length) {
+    html += '<ol class="key-top">';
+    for (const k of top) {
+      const on = sameKey(k, key) ? ' on' : '';
+      const tag = sameKey(k, rel) ? '<em>same notes</em>' : '';
+      html += `<li><button class="kt${on}" data-tonic="${k.tonic}" data-mode="${k.mode}"><span class="kt-name">${esc(keyName(k))}${tag}</span><span class="kt-bar"><i style="width:${Math.max(2, Math.round(k.p * 100))}%"></i></span><span class="kt-pct">${pctText(k.p)}</span></button></li>`;
+    }
+    html += '</ol>';
+    const n = info.heard;
+    html += `<p class="tempo-note">${pinned ? 'Tap your pick again to go back to my read.' : n ? `From all ${n} notes ${needLabel ? 'in this clip' : 'since you started'}. Tap a key to try its chords.` : 'Tap a key to try its chords.'}</p>`;
+    return html;
+  }
+  // Clips saved before the likelihoods existed.
+  html += `<p class="key-alt">Same notes as <button data-tonic="${rel.tonic}" data-mode="${rel.mode}">${esc(keyName(rel))}</button></p>`;
+  return html;
 }
 
 function tempoHtml(t, tapped) {
@@ -364,7 +381,7 @@ function analyzeLive(now) {
     const cutT = now - 60;
     const old = segmentNotes({ t: live.t, midi: live.midi, rms: live.rms });
     for (const n of old) if (n.end < cutT) live.archive.push(n);
-    live.archive = live.archive.slice(-200);
+    if (live.archive.length > 5000) live.archive = live.archive.slice(-5000);
     let i = 0;
     while (i < live.t.length && live.t[i] < cutT) i++;
     live.t = live.t.slice(i); live.midi = live.midi.slice(i); live.rms = live.rms.slice(i);
@@ -373,12 +390,8 @@ function analyzeLive(now) {
   const fresh = segmentNotes({ t: live.t, midi: live.midi, rms: live.rms }).filter((n) => n.start > lastArchived);
   live.notes = live.archive.concat(fresh);
 
-  const info = estimateKey(live.notes.slice(-40));
-  // Don't flip the key back and forth on a near tie.
-  if (info.ready && live.key && !sameKey(info.best, live.key)) {
-    const kept = info.keys.find((k) => sameKey(k, live.key));
-    if (kept && info.best.score - kept.score < 0.03) info.best = kept;
-  }
+  // Every note since Start over (or since the recording began) counts toward the key.
+  const info = estimateKey(live.notes);
   const keyChanged = info.ready && !sameKey(info.best, live.key);
   const readyChanged = info.ready !== live.keyInfo.ready || info.heard !== live.keyInfo.heard || info.confidence !== live.keyInfo.confidence;
   live.keyInfo = info;
@@ -393,7 +406,7 @@ function analyzeLive(now) {
 let wheelSig = '';
 function renderWheel() {
   const key = live.pinned || live.key;
-  const hist = histOf(live.notes.slice(-40));
+  const hist = histOf(live.notes);
   const sig = hist.map((v) => v.toFixed(1)).join() + (key ? key.tonic + key.mode : '') + live.curPc;
   if (sig === wheelSig) return;
   wheelSig = sig;
@@ -402,10 +415,11 @@ function renderWheel() {
 
 function renderKey() {
   $('key-body').innerHTML = keyHtml(live.keyInfo, live.pinned);
-  $('key-body').querySelectorAll('.key-alt button').forEach((b) => {
+  $('key-body').querySelectorAll('.key-top button').forEach((b) => {
     b.onclick = () => {
-      live.pinned = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode };
-      if (live.key && sameKey(live.pinned, live.key)) live.pinned = null;
+      const k = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode };
+      live.pinned = live.pinned && sameKey(live.pinned, k) ? null : k;
+      if (live.pinned && live.key && sameKey(live.pinned, live.key)) live.pinned = null;
       renderKey(); renderChords(); renderWheel();
     };
   });
@@ -553,6 +567,9 @@ async function startRecording() {
   try { mr = new MediaRecorder(live.stream, mime ? { mimeType: mime } : undefined); } catch { mr = new MediaRecorder(live.stream); }
   const chunks = [];
   mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  // A new recording starts a fresh read of the key, like Start over.
+  live.archive = []; live.t = []; live.midi = []; live.rms = [];
+  resetNotes();
   rec = { mr, chunks, mime: mr.mimeType || mime || 'audio/webm', start: ctx.currentTime - live.t0, t: [], midi: [], rms: [] };
   mr.start();
   $('rec-btn').classList.add('on');
@@ -615,7 +632,7 @@ let worker = null;
 function analyzeInWorker(samples, sampleRate) {
   return new Promise((resolve, reject) => {
     try {
-      worker = worker || new Worker(new URL('./worker.js?v=2', import.meta.url), { type: 'module' });
+      worker = worker || new Worker(new URL('./worker.js?v=3', import.meta.url), { type: 'module' });
     } catch (err) { reject(err); return; }
     const id = uid();
     const copy = new Float32Array(samples);
@@ -806,13 +823,19 @@ async function openClip(id) {
   audio.src = objectUrl || `${API}/${encodeURIComponent(clip.id)}/audio`;
 
   const key = a.key && a.key.tonic != null ? { tonic: a.key.tonic, mode: a.key.mode } : null;
-  const info = key ? { ready: true, best: key, confidence: a.key.confidence, alts: a.key.alts } : { ready: false, needed: a.key?.needed ?? 6, heard: a.notes?.length ?? 0 };
+  const info = key ? { ready: true, best: key, confidence: a.key.confidence, alts: a.key.alts, top: a.key.top, heard: a.notes?.length ?? 0 } : { ready: false, needed: a.key?.needed ?? 6, heard: a.notes?.length ?? 0 };
+  let shown = key;
   const showKey = (k) => {
+    shown = k;
     const pinned = k && key && !sameKey(k, key) ? k : null;
     $('clip-key').innerHTML = keyHtml(info, pinned, 'Not enough notes for a key');
     drawWheel($('clip-wheel'), histOf(a.notes || []), k, null);
-    $('clip-key').querySelectorAll('.key-alt button').forEach((b) => {
-      b.onclick = () => { const nk = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode }; showKey(nk); renderClipChords(nk, a); drawClipRoll(); };
+    $('clip-key').querySelectorAll('.key-top button, .key-alt button').forEach((b) => {
+      b.onclick = () => {
+        let nk = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode };
+        if (shown && sameKey(shown, nk) && key && !sameKey(nk, key)) nk = key; // tap your pick again to go back
+        showKey(nk); renderClipChords(nk, a); drawClipRoll();
+      };
     });
   };
   showKey(key);

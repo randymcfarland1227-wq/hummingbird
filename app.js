@@ -854,12 +854,15 @@ function setSync(state, text) {
   el.textContent = text;
 }
 
+function extForMime(m = '') {
+  return m.includes('mp4') || m.includes('m4a') ? 'm4a' : m.includes('mpeg') || m.includes('mp3') ? 'mp3' : m.includes('wav') ? 'wav'
+    : m.includes('aif') ? 'aiff' : m.includes('flac') ? 'flac' : m.includes('caf') ? 'caf' : m.includes('quicktime') ? 'mov' : m.includes('ogg') ? 'ogg' : 'webm';
+}
+
 async function upload(clip) {
   const form = new FormData();
   form.append('meta', JSON.stringify({ id: clip.id, title: clip.title, recordedAt: clip.recordedAt, seconds: clip.seconds, analysis: clip.analysis }));
-  const m = clip.mime || '';
-  const ext = m.includes('mp4') || m.includes('m4a') ? 'm4a' : m.includes('mpeg') || m.includes('mp3') ? 'mp3' : m.includes('wav') ? 'wav'
-    : m.includes('aif') ? 'aiff' : m.includes('flac') ? 'flac' : m.includes('caf') ? 'caf' : m.includes('quicktime') ? 'mov' : m.includes('ogg') ? 'ogg' : 'webm';
+  const ext = extForMime(clip.mime);
   if (clip.blob) form.append('audio', clip.blob, `clip.${ext}`);
   try {
     const r = await fetch(API, { method: 'POST', body: form });
@@ -1031,14 +1034,68 @@ async function saveFile(bytes, name, type) {
   return true;
 }
 
+function clipFileName(clip, key) {
+  const a = clip.analysis || {};
+  const bits = [clip.title || 'Hummingbird', key ? keyName(key) : null, a.tempo?.bpm ? `${a.tempo.bpm} BPM` : null].filter(Boolean);
+  return bits.join(' - ').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+// 16-bit WAV, which every audio app (Ableton included) can open.
+function wavBytes(buf) {
+  const ch = buf.numberOfChannels, sr = buf.sampleRate, n = buf.length;
+  const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true); out.setUint32(24, sr, true);
+  out.setUint32(28, sr * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
+  str(36, 'data'); out.setUint32(40, n * ch * 2, true);
+  const data = [];
+  for (let c = 0; c < ch; c++) data.push(buf.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { const v = Math.max(-1, Math.min(1, data[c][i])); out.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; }
+  return new Uint8Array(out.buffer);
+}
+
+$('save-audio-btn').onclick = async () => {
+  const clip = open;
+  if (!clip) return;
+  let blob = clip.blob;
+  if (!blob) {
+    toast('Getting the recording…', null, true);
+    try {
+      const r = await fetch(`${API}/${encodeURIComponent(clip.id)}/audio`);
+      if (!r.ok) throw new Error(String(r.status));
+      blob = await r.blob();
+    } catch {
+      toast("I couldn't get this recording. Check your connection and try again.");
+      return;
+    }
+  }
+  const a = clip.analysis || {};
+  const key = clip.viewKey || (a.key && a.key.tonic != null ? { tonic: a.key.tonic, mode: a.key.mode } : null);
+  const base = clipFileName(clip, key);
+  const mime = blob.type || clip.mime || '';
+  let ext = extForMime(mime);
+  let bytes = blob, type = mime || 'audio/mp4';
+  // Browser recordings in WebM or Ogg don't open in Ableton, so turn those into WAV.
+  if (ext === 'webm' || ext === 'ogg') {
+    try {
+      toast('Getting the recording ready…', null, true);
+      bytes = wavBytes(await decode(await blob.arrayBuffer()));
+      ext = 'wav'; type = 'audio/wav';
+    } catch { /* keep the original file */ }
+  }
+  if (await saveFile(bytes, `${base}.${ext}`, type)) toast('Recording saved.');
+  else $('toast').hidden = true;
+};
+
 $('export-btn').onclick = async () => {
   if (!open) return;
   const a = open.analysis || {};
   const key = open.viewKey || (a.key && a.key.tonic != null ? { tonic: a.key.tonic, mode: a.key.mode } : null);
   const sketch = sketchFor(a, key);
   const bytes = buildMidi({ ...a, sketch }, key, { title: open.title });
-  const bits = [open.title || 'Hummingbird', key ? keyName(key) : null, a.tempo?.bpm ? `${a.tempo.bpm} BPM` : null].filter(Boolean);
-  const name = bits.join(' - ').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() + '.mid';
+  const name = clipFileName(open, key) + '.mid';
   if (await saveFile(bytes, name, 'audio/midi')) toast('MIDI saved. Drag it into Ableton: you get a Melody track and a Chords track.');
 };
 

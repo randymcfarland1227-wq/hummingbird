@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div class="glow" aria-hidden="true"><i></i><i></i></div>
@@ -127,6 +127,12 @@
         <button class="play" id="play-btn" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
         <canvas id="clip-roll" class="clip-roll" aria-label="Pitch of the clip. Tap to jump."></canvas>
       </div>
+      <div class="clip-actions">
+        <button class="ghost-btn small" id="save-audio-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+          Save recording
+        </button>
+      </div>
       <audio id="audio" preload="none" playsinline></audio>
       <div class="panels">
         <div class="panel key-panel">
@@ -147,6 +153,6 @@
     <div class="toast" id="toast" role="status" hidden></div>
     <input type="file" id="file-in" accept="audio/*,video/mp4,video/quicktime,.m4a,.mp3,.wav,.aif,.aiff,.caf,.flac,.ogg" hidden>
   </div>
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

@@ -406,7 +406,7 @@ export function harmonize(notes, key, tempo) {
   } else {
     for (let s = first; s < last; s += 2) bounds.push([s, Math.min(s + 2, last)]);
   }
-  bounds = bounds.slice(0, 64);
+  bounds = bounds.slice(0, 240);
 
   const HOME = { 1: 0.35, 2: 0.3, 3: 0.3, 4: 0.12, 5: 0.08, 6: 0, 7: -0.4 };
   const fit = (s, e, prev, edge) => {
@@ -575,4 +575,95 @@ export function makeGate() {
     const gate = Math.max(floor * 2.5, 0.003);
     return { voiced: pitched && r.rms > gate, pitched, gate };
   };
+}
+
+// ---------------------------------------------------------------- MIDI export
+
+// A standard MIDI file Ableton can take by drag and drop: a tempo track, the melody as
+// it was sung, and the chord sketch (a low root plus the chord in the middle of the keyboard),
+// lined up so bar 1 starts where the sketch starts.
+// Pitch tracking sometimes lands a note an octave off (the voice's overtones fool it).
+// A note that leaps an octave-ish away from both neighbours and lands close to them when
+// moved by 12 was almost surely misheard, so move it back.
+export function foldOctaves(notes) {
+  const out = notes.map((n) => ({ ...n }));
+  const orig = out.map((n) => n.m);
+  for (let i = 0; i < out.length; i++) {
+    // Compare with the notes sung around it (up to 8 each side within 4 seconds), which stays
+    // reliable even when two or three misheard notes come in a row.
+    const near = [];
+    for (let k = i - 1; k >= 0 && near.length < 8 && out[i].s - out[k].s < 4; k--) near.push(orig[k]);
+    const left = near.length;
+    for (let k = i + 1; k < out.length && near.length < left + 8 && out[k].s - out[i].s < 4; k++) near.push(orig[k]);
+    if (near.length < 4) continue;
+    near.sort((a, b) => a - b);
+    const med = near[near.length >> 1];
+    const m = orig[i];
+    if (m - med >= 12 && Math.abs(m - 12 - med) <= 4) out[i].m = m - 12;
+    else if (med - m >= 12 && Math.abs(m + 12 - med) <= 4) out[i].m = m + 12;
+  }
+  return out;
+}
+
+export function buildMidi(analysis, key, opts = {}) {
+  const PPQ = 480;
+  const bpm = analysis.tempo && analysis.tempo.bpm ? analysis.tempo.bpm : 120;
+  const notes = foldOctaves((analysis.notes || []).map((n) => ({ s: n.s, e: n.e, m: Math.round(n.m) })));
+  const sketch = analysis.sketch || [];
+  const chordsByRoman = new Map(key ? keyChords(key).map((c) => [c.roman, c]) : []);
+  const beat = 60 / bpm;
+  let origin = sketch.length ? sketch[0].s : notes.length ? notes[0].s : 0;
+  if (notes.length && notes[0].s < origin - 0.02) origin -= Math.ceil((origin - notes[0].s) / (beat * 4)) * beat * 4; // a pickup gets its own bar
+  const tick = (sec) => Math.max(0, Math.round(((sec - origin) / beat) * PPQ));
+
+  const vlq = (n) => { const out = [n & 0x7f]; while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80); return out; };
+  const text = (str) => Array.from(new TextEncoder().encode(str));
+  const track = (events) => {
+    events.sort((a, b) => a.t - b.t || a.order - b.order);
+    const bytes = []; let last = 0;
+    for (const ev of events) { bytes.push(...vlq(ev.t - last), ...ev.data); last = ev.t; }
+    bytes.push(0, 0xff, 0x2f, 0);
+    const len = bytes.length;
+    return [0x4d, 0x54, 0x72, 0x6b, (len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255, ...bytes];
+  };
+  const name = (str) => ({ t: 0, order: -1, data: [0xff, 0x03, ...vlq(text(str).length), ...text(str)] });
+
+  // Tempo, 4/4 and the key signature.
+  const us = Math.round(60_000_000 / bpm);
+  const meta = [name(opts.title || 'Hummingbird'),
+    { t: 0, order: 0, data: [0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255] },
+    { t: 0, order: 0, data: [0xff, 0x58, 4, 4, 2, 24, 8] }];
+  if (key) {
+    const FIFTHS_MAJ = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5];
+    const tonicMaj = key.mode === 'major' ? key.tonic : (key.tonic + 3) % 12;
+    let sf = FIFTHS_MAJ[tonicMaj];
+    meta.push({ t: 0, order: 0, data: [0xff, 0x59, 2, sf & 255, key.mode === 'minor' ? 1 : 0] });
+  }
+
+  const on = (t, ch, m, v) => ({ t, order: 1, data: [0x90 | ch, m, v] });
+  const off = (t, ch, m) => ({ t, order: 0, data: [0x80 | ch, m, 0] });
+
+  const mel = [name('Melody')];
+  for (const n of notes) {
+    const a = tick(n.s), b = Math.max(tick(n.e), a + 30);
+    if (n.m < 0 || n.m > 127) continue;
+    mel.push(on(a, 0, n.m, 96), off(b, 0, n.m));
+  }
+
+  const ch = [name('Chords')];
+  let prev = null;
+  for (const seg of sketch) {
+    const c = seg.r ? chordsByRoman.get(seg.r) : prev;
+    if (!c) continue;
+    prev = c;
+    const a = tick(seg.s), b = Math.max(tick(seg.e), a + 30);
+    const bass = 36 + c.root; // C2 to B2
+    const tones = []; let m = 48 + c.root; // chord from the C3 octave up, root first
+    for (const pc of c.pcs) { while ((m % 12) !== pc) m++; tones.push(m); }
+    for (const t of [bass, ...tones]) ch.push(on(a, 1, t, t === bass ? 84 : 72), off(b - 4, 1, t));
+  }
+
+  const tracks = [track(meta), track(mel), track(ch)];
+  const header = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, tracks.length, (PPQ >> 8) & 255, PPQ & 255];
+  return new Uint8Array([...header, ...tracks.flat()]);
 }

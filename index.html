@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div class="glow" aria-hidden="true"><i></i><i></i></div>
@@ -40,6 +40,10 @@
         <h1 id="start-title">Tap and sing</h1>
         <p id="start-sub">Hum or sing anything. You'll see each note, then the key, the chords that fit and the tempo.</p>
         <p class="err" id="mic-err" hidden></p>
+        <button class="ghost-btn" id="upload-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+          Or upload a file
+        </button>
       </section>
 
       <section class="live" id="live" hidden>
@@ -101,7 +105,13 @@
 
     <!-- ---------------- Clips ---------------- -->
     <main id="view-clips" class="view" hidden>
-      <p class="sync" id="sync-line"></p>
+      <div class="clips-head">
+        <p class="sync" id="sync-line"></p>
+        <button class="ghost-btn small" id="upload-btn-2">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+          Upload a file
+        </button>
+      </div>
       <ul class="clips" id="clip-list"></ul>
       <div class="empty" id="clip-empty" hidden>
         <p>No clips yet.</p>
@@ -124,14 +134,19 @@
           <div class="key-side"><h2>Key</h2><div id="clip-key"></div></div>
         </div>
         <div class="panel tempo-panel"><h2>Tempo</h2><div id="clip-tempo"></div></div>
-        <div class="panel chords-panel" id="clip-sketch-card"><h2>Chords to play under it</h2><div id="clip-sketch"></div></div>
+        <div class="panel chords-panel" id="clip-sketch-card"><h2>Chords to play under it</h2><div id="clip-sketch"></div>
+          <button class="export-btn" id="export-btn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+            Export MIDI for Ableton
+          </button></div>
         <div class="panel chords-panel" id="clip-chords-card"><h2 id="clip-chords-title">Chords in the key</h2><div id="clip-chords"></div></div>
       </div>
       <button class="danger" id="delete-btn">Delete clip</button>
     </main>
 
     <div class="toast" id="toast" role="status" hidden></div>
+    <input type="file" id="file-in" accept="audio/*,video/mp4,video/quicktime,.m4a,.mp3,.wav,.aif,.aiff,.caf,.flac,.ogg" hidden>
   </div>
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>

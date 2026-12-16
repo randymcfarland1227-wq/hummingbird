@@ -1,7 +1,7 @@
 import {
-  detectPitch, freqToMidi, makeGate, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
+  detectPitch, freqToMidi, makeGate, harmonize, buildMidi, analyzeClip, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
   scalePcs, keyName, noteName, pcName, analyzeTrack, midiToFreq,
-} from './analysis.js?v=4';
+} from './analysis.js?v=5';
 
 // ---------------------------------------------------------------- setup
 
@@ -23,13 +23,13 @@ const sameKey = (a, b) => a && b && a.tonic === b.tonic && a.mode === b.mode;
 const pcOf = (m) => ((Math.round(m) % 12) + 12) % 12;
 
 let toastTimer = 0;
-function toast(text, action) {
+function toast(text, action, stay = false) {
   const el = $('toast');
   el.innerHTML = esc(text) + (action ? ` <button>${esc(action.label)}</button>` : '');
   if (action) el.querySelector('button').onclick = () => { el.hidden = true; action.run(); };
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3500);
+  if (!stay) toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3500);
 }
 
 // ---------------------------------------------------------------- views
@@ -781,7 +781,7 @@ let worker = null;
 function analyzeInWorker(samples, sampleRate) {
   return new Promise((resolve, reject) => {
     try {
-      worker = worker || new Worker(new URL('./worker.js?v=4', import.meta.url), { type: 'module' });
+      worker = worker || new Worker(new URL('./worker.js?v=5', import.meta.url), { type: 'module' });
     } catch (err) { reject(err); return; }
     const id = uid();
     const copy = new Float32Array(samples);
@@ -857,7 +857,9 @@ function setSync(state, text) {
 async function upload(clip) {
   const form = new FormData();
   form.append('meta', JSON.stringify({ id: clip.id, title: clip.title, recordedAt: clip.recordedAt, seconds: clip.seconds, analysis: clip.analysis }));
-  const ext = clip.mime.includes('mp4') ? 'm4a' : clip.mime.includes('ogg') ? 'ogg' : 'webm';
+  const m = clip.mime || '';
+  const ext = m.includes('mp4') || m.includes('m4a') ? 'm4a' : m.includes('mpeg') || m.includes('mp3') ? 'mp3' : m.includes('wav') ? 'wav'
+    : m.includes('aif') ? 'aiff' : m.includes('flac') ? 'flac' : m.includes('caf') ? 'caf' : m.includes('quicktime') ? 'mov' : m.includes('ogg') ? 'ogg' : 'webm';
   if (clip.blob) form.append('audio', clip.blob, `clip.${ext}`);
   try {
     const r = await fetch(API, { method: 'POST', body: form });
@@ -956,6 +958,90 @@ async function renderClips() {
 let open = null;
 let objectUrl = null;
 
+// ---------------------------------------------------------------- upload a file
+
+const MAX_SECONDS = 600;
+const EXT_TYPES = { m4a: 'audio/mp4', mp4: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff', caf: 'audio/x-caf', flac: 'audio/flac', ogg: 'audio/ogg', webm: 'audio/webm', mov: 'video/quicktime' };
+const extOf = (name) => (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+
+async function importFile(file) {
+  if (!file) return;
+  if (file.size > 150e6) { toast('That file is over 150 MB. Try a shorter one.'); return; }
+  toast('Reading your file…', null, true);
+  let audio;
+  try {
+    audio = await decode(await file.arrayBuffer());
+  } catch {
+    toast("I couldn't read that file. Try an audio file like M4A, MP3 or WAV.");
+    return;
+  }
+  // Mix to one channel, and keep at most the first 10 minutes.
+  const sr = audio.sampleRate;
+  const len = Math.min(audio.length, MAX_SECONDS * sr);
+  const mono = new Float32Array(len);
+  for (let c = 0; c < audio.numberOfChannels; c++) {
+    const d = audio.getChannelData(c);
+    for (let i = 0; i < len; i++) mono[i] += d[i] / audio.numberOfChannels;
+  }
+  toast('Working out the key, tempo and chords…', null, true);
+  let analysis;
+  try { analysis = await analyzeInWorker(mono, sr); } catch { analysis = analyzeClip(mono, sr); }
+  const when = new Date();
+  const type = file.type || EXT_TYPES[extOf(file.name)] || 'audio/mp4';
+  const clip = {
+    id: uid(),
+    title: file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Upload',
+    recordedAt: when.toISOString(),
+    seconds: +(audio.length / sr).toFixed(1),
+    mime: type,
+    analysis,
+    blob: new Blob([file], { type }),
+    synced: false,
+  };
+  await db.put(clip);
+  updateCount();
+  await openClip(clip.id);
+  $('toast').hidden = true;
+  if (audio.length > len) toast('I read the first 10 minutes of that file.');
+  else if (!analysis.notes?.length) toast("I couldn't find a clear melody in that file.");
+  upload(clip).then(() => { if (view === 'clips') renderClips(); });
+}
+
+$('file-in').onchange = (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (live.on) stopListening();
+  importFile(file);
+};
+for (const id of ['upload-btn', 'upload-btn-2']) $(id).onclick = () => { audioCtx(); $('file-in').click(); };
+
+// ---------------------------------------------------------------- MIDI for Ableton
+
+async function saveFile(bytes, name, type) {
+  const file = new File([bytes], name, { type });
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (err) { if (err && err.name === 'AbortError') return false; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return true;
+}
+
+$('export-btn').onclick = async () => {
+  if (!open) return;
+  const a = open.analysis || {};
+  const key = open.viewKey || (a.key && a.key.tonic != null ? { tonic: a.key.tonic, mode: a.key.mode } : null);
+  const sketch = sketchFor(a, key);
+  const bytes = buildMidi({ ...a, sketch }, key, { title: open.title });
+  const bits = [open.title || 'Hummingbird', key ? keyName(key) : null, a.tempo?.bpm ? `${a.tempo.bpm} BPM` : null].filter(Boolean);
+  const name = bits.join(' - ').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() + '.mid';
+  if (await saveFile(bytes, name, 'audio/midi')) toast('MIDI saved. Drag it into Ableton: you get a Melody track and a Chords track.');
+};
+
 async function openClip(id) {
   const clip = await db.get(id);
   if (!clip) return;
@@ -993,6 +1079,15 @@ async function openClip(id) {
   drawClipRoll();
 }
 
+// The chord sketch in any key: the saved one for the key it was worked out in, a fresh one otherwise.
+function sketchFor(a, key) {
+  if (!key) return [];
+  if (a.key && a.key.tonic === key.tonic && a.key.mode === key.mode && a.sketch) return a.sketch;
+  const notes = (a.notes || []).map((n) => ({ start: n.s, end: n.e, midi: n.m }));
+  return harmonize(notes, key, a.tempo && a.tempo.bpm ? a.tempo : null)
+    .map((b) => ({ s: +b.start.toFixed(2), e: +b.end.toFixed(2), r: b.chord?.roman ?? null, held: b.held, half: !!b.half }));
+}
+
 function renderClipChords(key, a) {
   $('clip-sketch-card').hidden = !key;
   $('clip-chords-card').hidden = !key;
@@ -1000,21 +1095,22 @@ function renderClipChords(key, a) {
   if (!key) return;
   const chords = keyChords(key);
   const byRoman = Object.fromEntries(chords.map((c) => [c.roman, c]));
-  const sketchKeyMatches = a.key && a.key.tonic === key.tonic && a.key.mode === key.mode;
-  if (sketchKeyMatches) {
+  const sketch = sketchFor(a, key);
+  if (sketch.length) {
     // Pair half-bar chords into one bar.
     const bars = [];
-    for (let i = 0; i < (a.sketch || []).length; i++) {
-      const b = a.sketch[i];
-      if (b.half && a.sketch[i + 1]?.half) { bars.push([b, a.sketch[i + 1]]); i++; } else bars.push([b]);
+    for (let i = 0; i < sketch.length; i++) {
+      const b = sketch[i];
+      if (b.half && sketch[i + 1]?.half) { bars.push([b, sketch[i + 1]]); i++; } else bars.push([b]);
     }
     $('clip-sketch').innerHTML = `<div class="sketch">${bars.map((parts) => `<div class="bar-cell" data-s="${parts[0].s}" data-e="${parts[parts.length - 1].e}">${parts.map((p) => {
       const c = p.r ? byRoman[p.r] : null;
       return `<span><small>${esc(p.r || '–')}</small><strong>${esc(c ? c.name : '–')}</strong></span>`;
     }).join('')}</div>`).join('')}</div><p class="hint">${a.tempo?.bpm ? 'One chord per bar' : 'One chord every 2 seconds, since there\'s no clear beat'}. They light up as the clip plays. A starting point, not the only answer.</p>`;
   } else {
-    $('clip-sketch').innerHTML = `<p class="hint">The sketch was worked out in ${esc(keyName(a.key))}. Tap ${esc(keyName(a.key))} above to see it again.</p>`;
+    $('clip-sketch').innerHTML = '<p class="hint">Not enough notes to sketch chords.</p>';
   }
+  $('export-btn').hidden = !sketch.length && !(a.notes || []).length;
   $('clip-chords-title').textContent = `Chords in ${keyName(key)}`;
   $('clip-chords').innerHTML = chordGrid(key, null) + '<p class="hint">Tap a chord to hear it.</p>';
   wireChordButtons($('clip-chords'), key);

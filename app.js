@@ -1,7 +1,7 @@
 import {
   detectPitch, freqToMidi, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
   scalePcs, keyName, noteName, pcName, analyzeTrack, midiToFreq,
-} from './analysis.js?v=1';
+} from './analysis.js?v=2';
 
 // ---------------------------------------------------------------- setup
 
@@ -13,8 +13,11 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'c' + Date.now().to
 const embedded = new URLSearchParams(location.search).has('embed') || window.self !== window.top;
 if (embedded) document.body.classList.add('embed');
 
-const CONF = { strong: 'Strong', likely: 'Likely', unsure: 'Best guess' };
-const TEMPO_CONF = { steady: 'Steady beat', rough: 'Rough estimate', loose: 'No clear beat yet' };
+const CONF = { strong: 'Sure', likely: 'Pretty sure', unsure: 'Best guess so far' };
+const TEMPO_CONF = { steady: 'Steady beat', rough: 'Rough guess', loose: 'No clear beat yet' };
+// Demo mode plays a recorded hum instead of the mic. Only for previews: ?demo in the address.
+const demo = new URLSearchParams(location.search).has('demo') || window.HB_DEMO === true;
+const relativeOf = (k) => (k.mode === 'minor' ? { tonic: (k.tonic + 3) % 12, mode: 'major' } : { tonic: (k.tonic + 9) % 12, mode: 'minor' });
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const sameKey = (a, b) => a && b && a.tonic === b.tonic && a.mode === b.mode;
 const pcOf = (m) => ((Math.round(m) % 12) + 12) % 12;
@@ -82,49 +85,94 @@ function playChord(chord) {
 
 function chordGrid(key, currentPc) {
   const fits = currentPc == null ? [] : chordsForNote(currentPc, key).map((c) => c.roman);
-  return '<div class="chords">' + keyChords(key).map((c) =>
-    `<button class="chord${fits.includes(c.roman) ? ' fit' : ''}" data-roman="${esc(c.roman)}" title="${esc(c.notes.join(' '))}"><small>${esc(c.roman)}</small><strong>${esc(c.name)}</strong></button>`,
+  return '<div class="chords">' + keyChords(key).map((c, i) =>
+    `<button class="chord${i === 0 ? ' home' : ''}${fits.includes(c.roman) ? ' fit' : ''}" data-roman="${esc(c.roman)}" title="${esc(c.notes.join(' '))}"><strong>${esc(c.name)}</strong><small>${i === 0 ? 'home' : esc(c.roman)}</small></button>`,
   ).join('') + '</div>';
 }
 
 function wireChordButtons(container, key) {
   const chords = keyChords(key);
   container.querySelectorAll('.chord').forEach((b) => {
-    b.onclick = () => { const c = chords.find((x) => x.roman === b.dataset.roman); if (c) playChord(c); };
+    b.onclick = () => {
+      const c = chords.find((x) => x.roman === b.dataset.roman);
+      if (!c) return;
+      playChord(c);
+      b.classList.add('playing');
+      setTimeout(() => b.classList.remove('playing'), 160);
+    };
   });
 }
 
 function fitsLine(pc, key) {
-  if (pc == null) return '<p class="fits muted">Tap a chord to hear it.</p>';
+  if (pc == null) return '<p class="hint">Tap any chord to hear it. While you sing, the chords that contain your note light up.</p>';
   const name = pcName(pc, key);
-  if (!scalePcs(key).includes(pc)) return `<p class="fits"><b>${esc(name)}</b> is outside ${esc(keyName(key))}, so treat it as a passing note.</p>`;
-  const list = chordsForNote(pc, key).slice(0, 3).map((c) => `${esc(c.name)} <span class="muted">(${c.role === 'root' ? 'root' : 'the ' + c.role})</span>`);
-  return `<p class="fits">Under <b>${esc(name)}</b>: ${list.join(' · ')}</p>`;
+  if (!scalePcs(key).includes(pc)) return `<p class="hint"><b>${esc(name)}</b> sits outside ${esc(keyName(key))}, so it's a passing note. Tap a chord to hear it.</p>`;
+  return `<p class="hint">The glowing chords contain <b>${esc(name)}</b>, the note you're on. Tap one to hear it.</p>`;
 }
+
+const KEY_WAIT = 8; // notes before a key shows (matches analysis.js)
 
 function keyHtml(info, pinned, needLabel) {
   if (!info.ready && !pinned) {
-    const heard = Math.min(info.heard ?? 0, 6);
-    const dots = Array.from({ length: 6 }, (_, i) => `<i class="${i < heard ? 'on' : ''}"></i>`).join('');
-    const msg = info.needed ? (needLabel || `Hum ${info.needed} more note${info.needed === 1 ? '' : 's'}`) : 'Keep going';
-    return `<div class="big muted">${esc(msg)}</div><div class="progress">${dots}</div>`;
+    const heard = Math.min(info.heard ?? 0, KEY_WAIT);
+    const msg = needLabel || 'Listening for the key…';
+    const more = info.needed ? `Keep going: about ${info.needed} more note${info.needed === 1 ? '' : 's'}.` : 'Keep going.';
+    return `<div class="key-wait">${esc(msg)}</div><div class="key-bar"><i style="width:${Math.round((heard / KEY_WAIT) * 100)}%"></i></div><p class="tempo-note">${needLabel ? '' : esc(more)}</p>`;
   }
   const key = pinned || info.best;
-  const pill = pinned ? '<span class="pill likely">Your pick</span>' : `<span class="pill ${info.confidence}">${CONF[info.confidence]}</span>`;
-  let alt = '';
-  const alts = pinned ? (info.best && !sameKey(info.best, pinned) ? [{ ...info.best, why: 'detected' }] : []) : (info.alts || []);
-  if (alts.length) {
-    alt = '<p class="alt">Could also be ' + alts.map((a) =>
-      `<button data-tonic="${a.tonic}" data-mode="${a.mode}">${esc(keyName(a))}</button>${a.why === 'same notes' ? ' (same notes)' : ''}`).join(' or ') + '</p>';
-  }
-  return `<div class="big">${esc(keyName(key))}${pill}</div>${alt}`;
+  const sure = pinned ? '<div class="key-sure likely"><i></i>Your pick</div>' : `<div class="key-sure ${info.confidence}"><i></i>${CONF[info.confidence]}</div>`;
+  const rel = relativeOf(key);
+  let html = `<div class="key-name">${esc(keyName(key))}</div>${sure}`;
+  html += `<p class="key-alt">Same notes as <button data-tonic="${rel.tonic}" data-mode="${rel.mode}">${esc(keyName(rel))}</button>`;
+  const others = pinned
+    ? (info.best && !sameKey(info.best, pinned) && !sameKey(info.best, rel) ? [info.best] : [])
+    : (info.alts || []).filter((a) => !sameKey(a, rel));
+  if (others.length) html += `<br>${pinned ? 'I heard' : 'Also close'}: ` + others.map((a) => `<button data-tonic="${a.tonic}" data-mode="${a.mode}">${esc(keyName(a))}</button>`).join('');
+  return html + '</p>';
 }
 
 function tempoHtml(t, tapped) {
-  if (tapped) return `<div class="big">${Math.round(tapped)} <small class="muted">BPM</small></div><p class="muted">Tapped</p>`;
-  if (!t || !t.bpm) return `<div class="big muted">–</div><p class="muted">${t && t.needed ? 'Needs a few more notes' : 'Hum with a beat'}</p>`;
-  const alt = t.alt ? ` · or ${t.alt}` : '';
-  return `<div class="big">${t.bpm} <small class="muted">BPM</small></div><p class="muted">${TEMPO_CONF[t.confidence]}${alt}</p>`;
+  if (tapped) return `<div class="bpm">${Math.round(tapped)}<small>BPM</small></div><p class="tempo-note">From your taps</p>`;
+  if (!t || !t.bpm) return `<div class="bpm" style="color:var(--faint)">–</div><p class="tempo-note">${t && t.needed ? 'Needs a few more notes' : 'Sing with a beat'}</p>`;
+  const alt = t.alt ? `, or ${t.alt}` : '';
+  return `<div class="bpm">${t.bpm}<small>BPM</small></div><p class="tempo-note">${TEMPO_CONF[t.confidence]}${alt}</p>`;
+}
+
+// The ring of 12 notes: brighter for notes you've sung more, coloured once the key is known.
+const WHEEL_NAMES = (key) => Array.from({ length: 12 }, (_, pc) => pcName(pc, key));
+function drawWheel(el, hist, key, currentPc) {
+  const max = Math.max(...hist, 1e-6);
+  const scale = key ? scalePcs(key) : null;
+  const cx = 110, cy = 110, r0 = 60, r1 = 106;
+  const pt = (r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  let out = '<defs><linearGradient id="homeGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c4b5fd"/><stop offset="1" stop-color="#5eead4"/></linearGradient></defs>';
+  const names = WHEEL_NAMES(key);
+  for (let pc = 0; pc < 12; pc++) {
+    const a0 = ((pc - 0.5) / 12) * 2 * Math.PI + 0.02, a1 = ((pc + 0.5) / 12) * 2 * Math.PI - 0.02;
+    const [x0, y0] = pt(r1, a0), [x1, y1] = pt(r1, a1), [x2, y2] = pt(r0, a1), [x3, y3] = pt(r0, a0);
+    const amt = hist[pc] / max;
+    const inKey = scale && scale.includes(pc);
+    const home = key && pc === key.tonic;
+    let fill;
+    if (home) fill = 'url(#homeGrad)';
+    else if (inKey) fill = `rgba(167,139,250,${(0.28 + 0.5 * amt).toFixed(2)})`;
+    else if (key) fill = `rgba(255,255,255,${(0.04 + 0.1 * amt).toFixed(2)})`;
+    else fill = `rgba(167,139,250,${(0.07 + 0.7 * amt).toFixed(2)})`;
+    const stroke = pc === currentPc ? ' stroke="#fff" stroke-width="2.5"' : '';
+    out += `<path class="seg" d="M${x0.toFixed(1)} ${y0.toFixed(1)} A${r1} ${r1} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L${x2.toFixed(1)} ${y2.toFixed(1)} A${r0} ${r0} 0 0 0 ${x3.toFixed(1)} ${y3.toFixed(1)}Z" fill="${fill}"${stroke}/>`;
+    const [lx, ly] = pt((r0 + r1) / 2, (pc / 12) * 2 * Math.PI);
+    out += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" class="${home ? 'home' : inKey || (!key && amt > 0.3) ? 'in' : ''}">${esc(names[pc])}</text>`;
+  }
+  const label = key ? `${pcName(key.tonic, key)}${key.mode === 'minor' ? 'm' : ''}` : '';
+  out += key
+    ? `<text x="${cx}" y="${cy - 2}" style="font-size:30px;font-weight:800;fill:#fff">${esc(label)}</text><text class="center" x="${cx}" y="${cy + 24}">home</text>`
+    : `<text class="center" x="${cx}" y="${cy}">your notes</text>`;
+  el.innerHTML = out;
+}
+function histOf(notes) {
+  const h = new Array(12).fill(0);
+  for (const n of notes) h[pcOf(n.midi ?? n.m)] += Math.min((n.end ?? n.e) - (n.start ?? n.s), 1.2) + 0.05;
+  return h;
 }
 
 // ---------------------------------------------------------------- live listening
@@ -134,7 +182,7 @@ const live = {
   on: false, stream: null, source: null, analyser: null, sink: null, buf: null, raf: 0, wake: null,
   t0: 0, floor: 0.003, t: [], midi: [], rms: [], archive: [], notes: [],
   keyInfo: { ready: false, needed: 6, heard: 0 }, key: null, pinned: null, tempo: null,
-  tapped: 0, taps: [], lastRun: 0, curPc: null, lastVoiced: -1, center: 52, shownNote: '',
+  tapped: 0, taps: [], lastRun: 0, curPc: null, lastVoiced: -1, center: 52, shownNote: '', everVoiced: false, level: 0,
 };
 
 async function startListening(sample = false) {
@@ -193,7 +241,8 @@ async function startListening(sample = false) {
   resetNotes();
   $('start').hidden = true;
   $('live').hidden = false;
-  $('sample-tag').hidden = !live.sample;
+  $('dock').hidden = false;
+  $('demo-tag').hidden = !live.sample;
   try { live.wake = await navigator.wakeLock?.request('screen'); } catch { live.wake = null; }
   live.raf = requestAnimationFrame(tick);
   return true;
@@ -228,19 +277,21 @@ function stopListening() {
   live.wake?.release?.().catch(() => {});
   live.wake = null;
   $('live').hidden = true;
+  $('dock').hidden = true;
   $('start').hidden = false;
 }
 
 function resetNotes() {
   Object.assign(live, {
     t: [], midi: [], rms: [], archive: [], notes: [], keyInfo: { ready: false, needed: 6, heard: 0 }, key: null,
-    pinned: null, tempo: null, tapped: 0, taps: [], curPc: null, lastVoiced: -1, shownNote: '',
+    pinned: null, tempo: null, tapped: 0, taps: [], curPc: null, lastVoiced: -1, shownNote: '', everVoiced: false,
   });
   $('tap-btn').classList.remove('on');
+  $('now-note').textContent = '–';
   renderKey();
   renderTempo();
   renderChords(true);
-  $('trail').innerHTML = '';
+  renderWheel();
 }
 
 function tick() {
@@ -258,18 +309,29 @@ function tick() {
     live.t.push(now); live.midi.push(m); live.rms.push(r.rms);
     if (rec) { rec.t.push(now - rec.start); rec.midi.push(m); rec.rms.push(r.rms); }
   }
-  if (voiced) live.lastVoiced = now;
+  if (voiced) { live.lastVoiced = now; live.everVoiced = true; }
+  // Inner circle breathes with how loud you are, so you can see it hears you.
+  live.level += (Math.min(1, r.rms / 0.12) - live.level) * 0.3;
+  $('dial-level').style.transform = `scale(${(0.8 + live.level * 0.22).toFixed(3)})`;
   updateNow(now);
   if (now - live.lastRun > 0.2) { live.lastRun = now; analyzeLive(now); }
   drawRoll(now);
-  if (rec) $('rec-label').textContent = `${fmtTime(now - rec.start)} · Save`;
+  if (rec) $('rec-label').textContent = fmtTime(now - rec.start);
   if (rec && now - rec.start > 300) stopRecording();
+}
+
+function tuneWords(cents) {
+  const a = Math.abs(cents);
+  if (a <= 10) return 'Right on the note';
+  if (a <= 25) return cents < 0 ? 'A touch flat' : 'A touch sharp';
+  return cents < 0 ? 'Flat: aim a little higher' : 'Sharp: aim a little lower';
 }
 
 function updateNow(now) {
   const recent = [];
   for (let i = live.t.length - 1; i >= 0 && now - live.t[i] < 0.12; i--) if (!Number.isNaN(live.midi[i])) recent.push(live.midi[i]);
   const el = $('now-note');
+  const hero = el.closest('.hero');
   const shownKey = live.pinned || live.key;
   if (recent.length >= 2) {
     recent.sort((a, b) => a - b);
@@ -280,16 +342,19 @@ function updateNow(now) {
     const label = name.replace(/(-?\d+)$/, '<sub>$1</sub>');
     if (label !== live.shownNote) { el.innerHTML = label; live.shownNote = label; }
     el.classList.remove('faded');
-    $('meter-dot').style.left = `${50 + Math.max(-50, Math.min(50, cents))}%`;
-    $('meter-dot').style.opacity = 1;
-    const hz = Math.round(midiToFreq(m));
-    $('now-sub').textContent = Math.abs(cents) <= 10 ? `In tune · ${hz} Hz` : `${Math.abs(cents)}¢ ${cents > 0 ? 'sharp' : 'flat'} · ${hz} Hz`;
+    hero.classList.remove('quiet');
+    hero.classList.toggle('intune', Math.abs(cents) <= 10);
+    $('dial-needle').style.transform = `rotate(${Math.max(-50, Math.min(50, cents)) * 1.2}deg)`;
+    $('now-sub').textContent = tuneWords(cents);
     const pc = pcOf(n);
-    if (pc !== live.curPc) { live.curPc = pc; renderChords(); }
+    if (pc !== live.curPc) { live.curPc = pc; renderChords(); renderWheel(); }
   } else if (now - live.lastVoiced > 0.4) {
     el.classList.add('faded');
-    $('meter-dot').style.opacity = 0.2;
-    $('now-sub').textContent = 'Listening…';
+    hero.classList.add('quiet');
+    hero.classList.remove('intune');
+    $('now-sub').textContent = !live.everVoiced && now > 4
+      ? "I can't hear you yet. Sing a bit louder or hold the phone closer."
+      : 'Listening…';
   }
 }
 
@@ -322,39 +387,43 @@ function analyzeLive(now) {
 
   const tempo = estimateTempo(live.notes.filter((n) => n.start > now - 20));
   if (!live.tempo || tempo.bpm !== live.tempo.bpm || tempo.confidence !== live.tempo.confidence) { live.tempo = tempo; renderTempo(); }
-  renderTrail();
+  renderWheel();
 }
 
-function renderTrail() {
+let wheelSig = '';
+function renderWheel() {
   const key = live.pinned || live.key;
-  const scale = key ? scalePcs(key) : null;
-  const html = live.notes.slice(-14).map((n) => {
-    const pc = pcOf(n.midi);
-    const cls = !key ? '' : pc === key.tonic ? ' tonic' : scale.includes(pc) ? '' : ' out';
-    return `<span class="chip${cls}">${noteName(n.midi, key).replace(/(-?\d+)$/, '<sub>$1</sub>')}</span>`;
-  }).join('');
-  const el = $('trail');
-  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; el.scrollLeft = el.scrollWidth; }
+  const hist = histOf(live.notes.slice(-40));
+  const sig = hist.map((v) => v.toFixed(1)).join() + (key ? key.tonic + key.mode : '') + live.curPc;
+  if (sig === wheelSig) return;
+  wheelSig = sig;
+  drawWheel($('wheel'), hist, key, live.curPc);
 }
 
 function renderKey() {
   $('key-body').innerHTML = keyHtml(live.keyInfo, live.pinned);
-  $('key-body').querySelectorAll('.alt button').forEach((b) => {
+  $('key-body').querySelectorAll('.key-alt button').forEach((b) => {
     b.onclick = () => {
       live.pinned = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode };
       if (live.key && sameKey(live.pinned, live.key)) live.pinned = null;
-      renderKey(); renderChords(); renderTrail();
+      renderKey(); renderChords(); renderWheel();
     };
   });
 }
 
-function renderTempo() { $('tempo-body').innerHTML = tempoHtml(live.tempo, live.tapped); }
+function renderTempo() {
+  $('tempo-body').innerHTML = tempoHtml(live.tempo, live.tapped);
+  const bpm = live.tapped || (live.tempo && live.tempo.bpm);
+  const beat = $('beat');
+  beat.classList.toggle('go', !!bpm);
+  if (bpm) beat.style.setProperty('--period', `${(60 / bpm).toFixed(3)}s`);
+}
 
 function renderChords(clear) {
   const key = live.pinned || live.key;
   if (clear || !key) {
     $('chord-title').textContent = 'Chords that fit';
-    $('chord-body').innerHTML = '<p class="muted">They show up once the key does.</p>';
+    $('chord-body').innerHTML = '<p class="waiting">These show up as soon as the key does.</p>';
     return;
   }
   $('chord-title').textContent = `Chords in ${keyName(key)}`;
@@ -396,14 +465,14 @@ function drawLanes(g, w, h, lo, span, key, labelW) {
     const y = h - (m - lo + 0.5) * row;
     const pc = pcOf(m);
     if (key && scale.includes(pc)) {
-      g.fillStyle = pc === key.tonic ? 'rgba(124,58,237,0.13)' : 'rgba(17,18,20,0.035)';
+      g.fillStyle = pc === key.tonic ? 'rgba(94,234,212,0.13)' : 'rgba(167,139,250,0.06)';
       g.fillRect(labelW, y - row / 2, w - labelW, row);
     }
-    g.fillStyle = pc === 0 ? '#e4e4e7' : '#f1f1f3';
+    g.fillStyle = pc === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.035)';
     g.fillRect(labelW, y + row / 2 - 0.5, w - labelW, 1);
     if (row >= 11 || pc === 0 || (key && pc === key.tonic)) {
-      g.fillStyle = key && pc === key.tonic ? '#5b21b6' : key && !scale.includes(pc) ? '#c4c4cc' : '#6b7280';
-      g.fillText(noteName(m, key), 6, y);
+      g.fillStyle = key && pc === key.tonic ? '#5eead4' : key && !scale.includes(pc) ? '#4b4863' : '#a3a0bc';
+      g.fillText(noteName(m, key), 8, y);
     }
   }
 }
@@ -424,7 +493,7 @@ function drawRoll(now) {
   const y = (m) => h - (m - lo + 0.5) * (h / span);
 
   // Notes it settled on
-  g.fillStyle = 'rgba(124,58,237,0.22)';
+  g.fillStyle = 'rgba(167,139,250,0.22)';
   for (const n of live.notes) {
     if (n.end < now - WINDOW) continue;
     const x0 = Math.max(labelW, x(n.start)), x1 = x(n.end);
@@ -433,9 +502,15 @@ function drawRoll(now) {
     g.roundRect ? g.roundRect(x0, yy - hh / 2, Math.max(3, x1 - x0), hh, 4) : g.rect(x0, yy - hh / 2, Math.max(3, x1 - x0), hh);
     g.fill();
   }
-  // Raw pitch line
-  g.strokeStyle = '#7c3aed';
-  g.lineWidth = 2.5;
+  // Raw pitch line, glowing
+  const grad = g.createLinearGradient(labelW, 0, w, 0);
+  grad.addColorStop(0, 'rgba(167,139,250,0.15)');
+  grad.addColorStop(0.6, '#a78bfa');
+  grad.addColorStop(1, '#5eead4');
+  g.strokeStyle = grad;
+  g.shadowColor = 'rgba(167,139,250,0.8)';
+  g.shadowBlur = 10;
+  g.lineWidth = 3;
   g.lineJoin = g.lineCap = 'round';
   g.beginPath();
   let pen = false, lastT = -1, lastX = 0, lastY = 0;
@@ -450,11 +525,12 @@ function drawRoll(now) {
     lastT = live.t[i]; lastX = px; lastY = py;
   }
   g.stroke();
+  g.shadowBlur = 0;
   if (now - live.lastVoiced < 0.15 && lastT > 0) {
-    g.fillStyle = 'rgba(124,58,237,0.18)';
-    g.beginPath(); g.arc(lastX, lastY, 11, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#7c3aed';
-    g.beginPath(); g.arc(lastX, lastY, 5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(94,234,212,0.22)';
+    g.beginPath(); g.arc(lastX, lastY, 13, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#5eead4';
+    g.beginPath(); g.arc(lastX, lastY, 6, 0, Math.PI * 2); g.fill();
   }
 }
 
@@ -480,7 +556,8 @@ async function startRecording() {
   rec = { mr, chunks, mime: mr.mimeType || mime || 'audio/webm', start: ctx.currentTime - live.t0, t: [], midi: [], rms: [] };
   mr.start();
   $('rec-btn').classList.add('on');
-  $('rec-label').textContent = '0:00 · Save';
+  $('rec-label').textContent = '0:00';
+  toast('Recording. Tap the red button again to save it.');
 }
 
 function stopRecording() {
@@ -488,7 +565,7 @@ function stopRecording() {
   const r = rec;
   rec = null;
   $('rec-btn').classList.remove('on');
-  $('rec-label').textContent = 'Record clip';
+  $('rec-label').textContent = 'Record';
   r.mr.onstop = () => finishClip(r);
   r.mr.stop();
 }
@@ -538,7 +615,7 @@ let worker = null;
 function analyzeInWorker(samples, sampleRate) {
   return new Promise((resolve, reject) => {
     try {
-      worker = worker || new Worker(new URL('./worker.js?v=1', import.meta.url), { type: 'module' });
+      worker = worker || new Worker(new URL('./worker.js?v=2', import.meta.url), { type: 'module' });
     } catch (err) { reject(err); return; }
     const id = uid();
     const copy = new Float32Array(samples);
@@ -553,8 +630,11 @@ function analyzeInWorker(samples, sampleRate) {
   });
 }
 
-$('start-btn').onclick = () => startListening();
-$('sample-btn').onclick = () => startListening(true);
+$('start-btn').onclick = () => startListening(demo);
+if (demo) {
+  $('start-title').textContent = 'Tap to hear a demo';
+  $('start-sub').textContent = 'This preview plays a recorded hum so you can see how it works. The real app listens to your mic.';
+}
 $('stop-btn').onclick = () => { if (rec) stopRecording(); stopListening(); };
 $('reset-btn').onclick = () => { if (live.on) { live.archive = []; live.t = []; live.midi = []; live.rms = []; } resetNotes(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && live.on && !rec) stopListening(); else if (!document.hidden) syncAll(); });
@@ -676,16 +756,31 @@ async function updateCount() {
   $('clip-count').textContent = n ? String(n) : '';
 }
 
+function thumb(a) {
+  const v = a?.line?.v || [];
+  const vals = v.filter((x) => x != null);
+  if (vals.length < 2) return '<svg viewBox="0 0 300 84" preserveAspectRatio="none"></svg>';
+  const lo = Math.min(...vals) - 1, hi = Math.max(...vals) + 1;
+  const runs = [];
+  let cur = [];
+  v.forEach((x, i) => {
+    if (x == null) { if (cur.length > 1) runs.push(cur); cur = []; return; }
+    cur.push(`${((i / (v.length - 1)) * 300).toFixed(1)},${(78 - ((x - lo) / (hi - lo)) * 72).toFixed(1)}`);
+  });
+  if (cur.length > 1) runs.push(cur);
+  return `<svg viewBox="0 0 300 84" preserveAspectRatio="none">${runs.map((r) => `<polyline points="${r.join(' ')}" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`;
+}
+
 async function renderClips() {
   const clips = (await db.all()).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
   $('clip-empty').hidden = clips.length > 0;
   $('clip-list').innerHTML = clips.map((c) => {
     const k = c.analysis?.key;
     const when = new Date(c.recordedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const tags = [k && k.tonic != null ? `<span class="tag key">${esc(shortKey(k))}</span>` : '', c.analysis?.tempo?.bpm ? `<span class="tag">${c.analysis.tempo.bpm} BPM</span>` : ''].join('');
-    return `<li><button class="clip" data-id="${esc(c.id)}"><div class="clip-main"><div class="clip-name">${esc(c.title)}</div>
-      <div class="clip-sub">${when} · ${fmtTime(c.seconds || 0)}${c.synced ? '' : ' · <span class="local">On this device only</span>'}</div></div>
-      <div class="clip-tags">${tags}</div></button></li>`;
+    const tags = [k && k.tonic != null ? `<span class="tag key">${esc(keyName(k))}</span>` : '', c.analysis?.tempo?.bpm ? `<span class="tag">${c.analysis.tempo.bpm} BPM</span>` : ''].join('');
+    return `<li><button class="clip" data-id="${esc(c.id)}">${thumb(c.analysis)}<div class="clip-info"><div class="clip-name">${esc(c.title)}</div>
+      <div class="clip-sub">${when} · ${fmtTime(c.seconds || 0)}${c.synced ? '' : ' · <span class="local">On this device only</span>'}</div>
+      <div class="clip-tags">${tags}</div></div></button></li>`;
   }).join('');
   $('clip-list').querySelectorAll('.clip').forEach((b) => { b.onclick = () => openClip(b.dataset.id); });
 }
@@ -712,24 +807,21 @@ async function openClip(id) {
 
   const key = a.key && a.key.tonic != null ? { tonic: a.key.tonic, mode: a.key.mode } : null;
   const info = key ? { ready: true, best: key, confidence: a.key.confidence, alts: a.key.alts } : { ready: false, needed: a.key?.needed ?? 6, heard: a.notes?.length ?? 0 };
-  $('clip-key').innerHTML = keyHtml(info, null, 'Not enough notes for a key');
-  $('clip-key').querySelectorAll('.alt button').forEach((b) => {
-    b.onclick = () => { renderClipChords({ tonic: Number(b.dataset.tonic), mode: b.dataset.mode }, a); drawClipRoll(); };
-  });
+  const showKey = (k) => {
+    const pinned = k && key && !sameKey(k, key) ? k : null;
+    $('clip-key').innerHTML = keyHtml(info, pinned, 'Not enough notes for a key');
+    drawWheel($('clip-wheel'), histOf(a.notes || []), k, null);
+    $('clip-key').querySelectorAll('.key-alt button').forEach((b) => {
+      b.onclick = () => { const nk = { tonic: Number(b.dataset.tonic), mode: b.dataset.mode }; showKey(nk); renderClipChords(nk, a); drawClipRoll(); };
+    });
+  };
+  showKey(key);
   $('clip-tempo').innerHTML = tempoHtml(a.tempo && a.tempo.bpm ? a.tempo : { needed: 1 });
   renderClipChords(key, a);
   drawClipRoll();
 }
 
 function renderClipChords(key, a) {
-  const notesEl = $('clip-notes');
-  const scale = key ? scalePcs(key) : null;
-  notesEl.innerHTML = (a.notes || []).map((n) => {
-    const pc = pcOf(n.m);
-    const cls = !key ? '' : pc === key.tonic ? ' tonic' : scale.includes(pc) ? '' : ' out';
-    return `<span class="chip${cls}">${noteName(n.m, key).replace(/(-?\d+)$/, '<sub>$1</sub>')}</span>`;
-  }).join('') || '<p class="muted">No clear notes in this one.</p>';
-
   $('clip-sketch-card').hidden = !key;
   $('clip-chords-card').hidden = !key;
   open.viewKey = key;
@@ -747,12 +839,12 @@ function renderClipChords(key, a) {
     $('clip-sketch').innerHTML = `<div class="sketch">${bars.map((parts) => `<div class="bar-cell" data-s="${parts[0].s}" data-e="${parts[parts.length - 1].e}">${parts.map((p) => {
       const c = p.r ? byRoman[p.r] : null;
       return `<span><small>${esc(p.r || '–')}</small><strong>${esc(c ? c.name : '–')}</strong></span>`;
-    }).join('')}</div>`).join('')}</div><p class="muted" style="margin-top:8px">${a.tempo?.bpm ? 'One chord per bar' : 'One chord every 2 seconds, since there\'s no clear beat'}. A starting point to play under it.</p>`;
+    }).join('')}</div>`).join('')}</div><p class="hint">${a.tempo?.bpm ? 'One chord per bar' : 'One chord every 2 seconds, since there\'s no clear beat'}. They light up as the clip plays. A starting point, not the only answer.</p>`;
   } else {
-    $('clip-sketch').innerHTML = `<p class="muted">The sketch was worked out in ${esc(keyName(a.key))}. Tap ${esc(keyName(a.key))} above to see it again.</p>`;
+    $('clip-sketch').innerHTML = `<p class="hint">The sketch was worked out in ${esc(keyName(a.key))}. Tap ${esc(keyName(a.key))} above to see it again.</p>`;
   }
   $('clip-chords-title').textContent = `Chords in ${keyName(key)}`;
-  $('clip-chords').innerHTML = chordGrid(key, null) + '<p class="fits muted">Tap a chord to hear it.</p>';
+  $('clip-chords').innerHTML = chordGrid(key, null) + '<p class="hint">Tap a chord to hear it.</p>';
   wireChordButtons($('clip-chords'), key);
 }
 
@@ -773,10 +865,10 @@ function drawClipRoll() {
   drawLanes(g, w, h, lo, span, key, 30);
   const x = (t) => 30 + (w - 34) * (t / dur);
   const y = (m) => h - (m - lo + 0.5) * (h / span);
-  g.fillStyle = 'rgba(124,58,237,0.22)';
+  g.fillStyle = 'rgba(167,139,250,0.25)';
   for (const n of notes) { const hh = Math.max(4, (h / span) * 0.7); g.fillRect(x(n.s), y(n.m) - hh / 2, Math.max(2, x(n.e) - x(n.s)), hh); }
   if (a.line) {
-    g.strokeStyle = '#7c3aed'; g.lineWidth = 2; g.lineJoin = g.lineCap = 'round';
+    g.strokeStyle = '#a78bfa'; g.lineWidth = 2.5; g.lineJoin = g.lineCap = 'round';
     g.beginPath();
     let pen = false;
     a.line.v.forEach((v, i) => {
@@ -788,7 +880,7 @@ function drawClipRoll() {
   }
   const audio = $('audio');
   if (audio.currentTime > 0) {
-    g.fillStyle = '#111214';
+    g.fillStyle = '#5eead4';
     g.fillRect(x(audio.currentTime) - 1, 0, 2, h);
   }
   document.querySelectorAll('.bar-cell').forEach((el) => {
@@ -860,6 +952,8 @@ window.addEventListener('resize', () => { if (view === 'clip') drawClipRoll(); }
 updateCount();
 renderKey();
 renderTempo();
+renderChords(true);
+renderWheel();
 syncAll();
 if (location.hash === '#clips') show('clips');
 

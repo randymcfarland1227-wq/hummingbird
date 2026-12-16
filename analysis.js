@@ -265,8 +265,8 @@ export function keyName(key) {
   return `${names[key.tonic]} ${key.mode}`;
 }
 
-export const KEY_MIN_NOTES = 6;
-export const KEY_MIN_PCS = 4;
+export const KEY_MIN_NOTES = 8;
+export const KEY_MIN_PCS = 5;
 
 // Rank all 24 keys against the notes heard so far.
 export function estimateKey(notes) {
@@ -277,7 +277,9 @@ export function estimateKey(notes) {
 
   const h = new Array(12).fill(0);
   notes.forEach((n, i) => {
-    let w = Math.min(n.end - n.start, 1.2) + 0.1;
+    const dur = n.end - n.start;
+    // Quick notes in a run or a slide say little about the key; held notes say a lot.
+    let w = (Math.min(dur, 1.2) + 0.1) * (dur < 0.14 ? 0.35 : 1);
     const next = notes[i + 1];
     if (!next || next.start - n.end > 0.35) w *= 1.5; // phrase endings tend to land on home notes
     if (i === 0) w *= 1.2;
@@ -295,8 +297,24 @@ export function estimateKey(notes) {
     }
   }
   keys.sort((a, b) => b.score - a.score);
-  const best = keys[0];
-  const relative = keys.find((k) => k !== best && k.mode !== best.mode && k.tonic === (best.mode === 'major' ? (best.tonic + 9) % 12 : (best.tonic + 3) % 12));
+  let best = keys[0];
+  let relative = keys.find((k) => k !== best && k.mode !== best.mode && k.tonic === (best.mode === 'major' ? (best.tonic + 9) % 12 : (best.tonic + 3) % 12));
+  // A major key and its relative minor share every note, so the profiles can't really tell them
+  // apart. Where they're close, go by where the phrases come to rest: that's the home note.
+  if (best.score - relative.score < 0.12) {
+    const rest = new Array(12).fill(0);
+    notes.forEach((n, i) => {
+      const next = notes[i + 1];
+      const dur = Math.min(n.end - n.start, 1.5);
+      if (!next || next.start - n.end > 0.35) rest[pcOf(n.midi)] += 1 + dur; // phrase ending
+      if (i === 0) rest[pcOf(n.midi)] += 0.5;
+    });
+    if (rest[relative.tonic] > rest[best.tonic] * 1.25) {
+      keys.splice(keys.indexOf(relative), 1);
+      keys.unshift(relative);
+      [best, relative] = [relative, best];
+    }
+  }
   const rival = keys.find((k) => k !== best && k !== relative);
   const gap = best.score - rival.score;
   const relGap = best.score - relative.score;

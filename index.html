@@ -6,109 +6,126 @@
   <title>Hummingbird</title>
   <meta name="claude:search" content="A hum-to-key tool. Hum or sing into the microphone and see the note and octave you are on, a live pitch visualizer, the likely key, chords that fit and an estimated tempo. Record clips and open them later with their key, tempo, notes and a chord sketch. Like a tuner crossed with a key finder.">
   <meta name="description" content="Hum or sing. See the note, the key, chords that fit and the tempo. Save clips you can open anywhere.">
-  <meta name="theme-color" content="#f3f4f6">
+  <meta name="theme-color" content="#0c0b14">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Hummingbird">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
+  <div class="glow" aria-hidden="true"><i></i><i></i></div>
   <div class="app">
     <header class="top">
       <div class="brand"><img class="mark" src="favicon.svg" alt=""><span>Hummingbird</span></div>
       <nav class="tabs" role="tablist">
-        <button role="tab" id="tab-listen" aria-selected="true" data-view="listen">Listen</button>
+        <button role="tab" id="tab-listen" aria-selected="true" data-view="listen">Sing</button>
         <button role="tab" id="tab-clips" aria-selected="false" data-view="clips">Clips <b id="clip-count"></b></button>
       </nav>
     </header>
 
-    <!-- ---------------- Listen ---------------- -->
+    <!-- ---------------- Sing ---------------- -->
     <main id="view-listen" class="view">
       <section class="start" id="start">
-        <button class="mic" id="start-btn" aria-label="Start listening">
+        <button class="orb" id="start-btn" aria-label="Start listening">
+          <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
         </button>
-        <h1>Hum or sing something</h1>
-        <p>You'll see each note as you go. The key and chords show up after about 6 notes.</p>
+        <h1 id="start-title">Tap and sing</h1>
+        <p id="start-sub">Hum or sing anything. You'll see each note, then the key, the chords that fit and the tempo.</p>
         <p class="err" id="mic-err" hidden></p>
-        <button class="link" id="sample-btn">No mic handy? Play a sample hum</button>
       </section>
 
       <section class="live" id="live" hidden>
-        <div class="now">
-          <div class="now-note" id="now-note">–</div>
-          <div class="now-side">
-            <div class="meter" aria-hidden="true"><i></i><b id="meter-dot"></b></div>
-            <div class="now-sub" id="now-sub">Listening…</div>
-          </div>
-        </div>
+        <p class="demo-tag" id="demo-tag" hidden>Demo: this is a recorded hum, not your mic</p>
 
-        <p class="sample-tag" id="sample-tag" hidden>Playing a sample hum. Tap Stop to use your mic.</p>
-        <canvas id="roll" class="roll" aria-label="Pitch of what you're humming over the last few seconds"></canvas>
-        <div class="trail" id="trail" aria-label="Last notes"></div>
-
-        <div class="cards">
-          <div class="card" id="key-card">
-            <h2>Key</h2>
-            <div id="key-body"></div>
-          </div>
-          <div class="card" id="tempo-card">
-            <h2>Tempo</h2>
-            <div class="tempo-row">
-              <div id="tempo-body"></div>
-              <button class="ghost small" id="tap-btn">Tap</button>
+        <div class="stage">
+          <div class="hero">
+            <svg class="dial" id="dial" viewBox="0 0 200 200" aria-hidden="true">
+              <circle class="dial-level" id="dial-level" cx="100" cy="100" r="70"/>
+              <circle class="dial-track" cx="100" cy="100" r="84"/>
+              <path class="dial-zone" d="M 91.2 16.5 A 84 84 0 0 1 108.8 16.5"/>
+              <g id="dial-needle"><line class="needle" x1="100" y1="8" x2="100" y2="30"/></g>
+            </svg>
+            <div class="hero-text">
+              <div class="note" id="now-note">–</div>
+              <div class="tune" id="now-sub">Listening…</div>
             </div>
           </div>
+          <canvas id="roll" class="roll" aria-label="Your pitch over the last few seconds"></canvas>
         </div>
 
-        <div class="card" id="chord-card">
-          <h2 id="chord-title">Chords that fit</h2>
-          <div id="chord-body"><p class="muted">Waiting for the key.</p></div>
-        </div>
+        <div class="panels">
+          <div class="panel key-panel">
+            <svg class="wheel" id="wheel" viewBox="0 0 220 220" aria-hidden="true"></svg>
+            <div class="key-side">
+              <h2>Key</h2>
+              <div id="key-body"></div>
+            </div>
+          </div>
 
-        <div class="bar">
-          <button class="rec" id="rec-btn"><span class="dot"></span><span id="rec-label">Record clip</span></button>
-          <button class="ghost" id="reset-btn" title="Forget the notes so far and start fresh">Start over</button>
-          <button class="ghost" id="stop-btn">Stop</button>
+          <div class="panel tempo-panel">
+            <h2>Tempo</h2>
+            <div class="tempo-row">
+              <span class="beat" id="beat"></span>
+              <div id="tempo-body"></div>
+            </div>
+            <button class="chip-btn" id="tap-btn">Tap the beat</button>
+          </div>
+
+          <div class="panel chords-panel">
+            <h2 id="chord-title">Chords that fit</h2>
+            <div id="chord-body"></div>
+          </div>
         </div>
       </section>
+
+      <div class="dock" id="dock" hidden>
+        <button class="round" id="stop-btn" aria-label="Stop listening"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
+        <button class="rec" id="rec-btn" aria-label="Record a clip"><span class="dot"></span><b id="rec-label">Record</b></button>
+        <button class="round" id="reset-btn" aria-label="Start over"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg><span>Start over</span></button>
+      </div>
     </main>
 
     <!-- ---------------- Clips ---------------- -->
     <main id="view-clips" class="view" hidden>
       <p class="sync" id="sync-line"></p>
       <ul class="clips" id="clip-list"></ul>
-      <p class="empty" id="clip-empty" hidden>No clips yet. On the Listen tab, tap <b>Record clip</b> while you hum.</p>
+      <div class="empty" id="clip-empty" hidden>
+        <p>No clips yet.</p>
+        <p class="muted">While you sing, tap the red <b>Record</b> button. Your clip saves with its key, tempo and chords.</p>
+      </div>
     </main>
 
     <main id="view-clip" class="view" hidden>
-      <button class="back" id="back-btn">‹ Clips</button>
+      <button class="back" id="back-btn">‹ All clips</button>
       <input class="title-input" id="clip-title" aria-label="Clip name" maxlength="120">
       <p class="muted" id="clip-meta"></p>
-      <div class="player">
+      <div class="player panel">
         <button class="play" id="play-btn" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
         <canvas id="clip-roll" class="clip-roll" aria-label="Pitch of the clip. Tap to jump."></canvas>
       </div>
       <audio id="audio" preload="none" playsinline></audio>
-      <div class="cards">
-        <div class="card"><h2>Key</h2><div id="clip-key"></div></div>
-        <div class="card"><h2>Tempo</h2><div id="clip-tempo"></div></div>
+      <div class="panels">
+        <div class="panel key-panel">
+          <svg class="wheel" id="clip-wheel" viewBox="0 0 220 220" aria-hidden="true"></svg>
+          <div class="key-side"><h2>Key</h2><div id="clip-key"></div></div>
+        </div>
+        <div class="panel tempo-panel"><h2>Tempo</h2><div id="clip-tempo"></div></div>
+        <div class="panel chords-panel" id="clip-sketch-card"><h2>Chords to play under it</h2><div id="clip-sketch"></div></div>
+        <div class="panel chords-panel" id="clip-chords-card"><h2 id="clip-chords-title">Chords in the key</h2><div id="clip-chords"></div></div>
       </div>
-      <div class="card"><h2>Notes</h2><div class="trail wrap" id="clip-notes"></div></div>
-      <div class="card" id="clip-sketch-card"><h2>Chord sketch</h2><div id="clip-sketch"></div></div>
-      <div class="card" id="clip-chords-card"><h2 id="clip-chords-title">Chords in the key</h2><div id="clip-chords"></div></div>
       <button class="danger" id="delete-btn">Delete clip</button>
     </main>
 
     <div class="toast" id="toast" role="status" hidden></div>
   </div>
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

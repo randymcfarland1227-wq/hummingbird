@@ -1,7 +1,7 @@
 // Hummingbird service worker: makes the app installable and lets it open without a connection.
 // Network first, so a new version shows up right away; the cached copy is the fallback.
-const CACHE = 'hummingbird-v1';
-const SHELL = ['./', 'index.html', 'app.js?v=4', 'analysis.js?v=1', 'worker.js?v=1', 'style.css?v=5', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png', 'sample.mp3'];
+const CACHE = 'hummingbird-v2';
+const SHELL = ['./', 'index.html', 'app.js?v=5', 'analysis.js?v=2', 'worker.js?v=2', 'style.css?v=6', 'favicon.svg', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

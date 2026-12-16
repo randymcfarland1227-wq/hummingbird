@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Humprint</title>
+  <meta name="claude:search" content="A hum-to-key tool. Hum or sing into the microphone and see the note and octave you are on, a live pitch visualizer, the likely key, chords that fit and an estimated tempo. Record clips and open them later with their key, tempo, notes and a chord sketch. Like a tuner crossed with a key finder.">
+  <meta name="description" content="Hum or sing. See the note, the key, chords that fit and the tempo. Save clips you can open anywhere.">
+  <meta name="theme-color" content="#f3f4f6">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Humprint">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7c3aed"/><path d="M6 19c2-6 4-6 5 0s3 6 4 0 3-9 5-9 2 5 3 7 2 2 3 0" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Humprint</span></div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" id="tab-listen" aria-selected="true" data-view="listen">Listen</button>
+        <button role="tab" id="tab-clips" aria-selected="false" data-view="clips">Clips <b id="clip-count"></b></button>
+      </nav>
+    </header>
+
+    <!-- ---------------- Listen ---------------- -->
+    <main id="view-listen" class="view">
+      <section class="start" id="start">
+        <button class="mic" id="start-btn" aria-label="Start listening">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        </button>
+        <h1>Hum or sing something</h1>
+        <p>You'll see each note as you go. The key and chords show up after about 6 notes.</p>
+        <p class="err" id="mic-err" hidden></p>
+        <button class="link" id="sample-btn">No mic handy? Play a sample hum</button>
+      </section>
+
+      <section class="live" id="live" hidden>
+        <div class="now">
+          <div class="now-note" id="now-note">–</div>
+          <div class="now-side">
+            <div class="meter" aria-hidden="true"><i></i><b id="meter-dot"></b></div>
+            <div class="now-sub" id="now-sub">Listening…</div>
+          </div>
+        </div>
+
+        <p class="sample-tag" id="sample-tag" hidden>Playing a sample hum. Tap Stop to use your mic.</p>
+        <canvas id="roll" class="roll" aria-label="Pitch of what you're humming over the last few seconds"></canvas>
+        <div class="trail" id="trail" aria-label="Last notes"></div>
+
+        <div class="cards">
+          <div class="card" id="key-card">
+            <h2>Key</h2>
+            <div id="key-body"></div>
+          </div>
+          <div class="card" id="tempo-card">
+            <h2>Tempo</h2>
+            <div class="tempo-row">
+              <div id="tempo-body"></div>
+              <button class="ghost small" id="tap-btn">Tap</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="chord-card">
+          <h2 id="chord-title">Chords that fit</h2>
+          <div id="chord-body"><p class="muted">Waiting for the key.</p></div>
+        </div>
+
+        <div class="bar">
+          <button class="rec" id="rec-btn"><span class="dot"></span><span id="rec-label">Record clip</span></button>
+          <button class="ghost" id="reset-btn" title="Forget the notes so far and start fresh">Start over</button>
+          <button class="ghost" id="stop-btn">Stop</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ---------------- Clips ---------------- -->
+    <main id="view-clips" class="view" hidden>
+      <p class="sync" id="sync-line"></p>
+      <ul class="clips" id="clip-list"></ul>
+      <p class="empty" id="clip-empty" hidden>No clips yet. On the Listen tab, tap <b>Record clip</b> while you hum.</p>
+    </main>
+
+    <main id="view-clip" class="view" hidden>
+      <button class="back" id="back-btn">‹ Clips</button>
+      <input class="title-input" id="clip-title" aria-label="Clip name" maxlength="120">
+      <p class="muted" id="clip-meta"></p>
+      <div class="player">
+        <button class="play" id="play-btn" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+        <canvas id="clip-roll" class="clip-roll" aria-label="Pitch of the clip. Tap to jump."></canvas>
+      </div>
+      <audio id="audio" preload="none" playsinline></audio>
+      <div class="cards">
+        <div class="card"><h2>Key</h2><div id="clip-key"></div></div>
+        <div class="card"><h2>Tempo</h2><div id="clip-tempo"></div></div>
+      </div>
+      <div class="card"><h2>Notes</h2><div class="trail wrap" id="clip-notes"></div></div>
+      <div class="card" id="clip-sketch-card"><h2>Chord sketch</h2><div id="clip-sketch"></div></div>
+      <div class="card" id="clip-chords-card"><h2 id="clip-chords-title">Chords in the key</h2><div id="clip-chords"></div></div>
+      <button class="danger" id="delete-btn">Delete clip</button>
+    </main>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+  </div>
+  <script type="module" src="app.js?v=2"></script>
+</body>
+</html>

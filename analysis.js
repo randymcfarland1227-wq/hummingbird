@@ -560,3 +560,19 @@ export function analyzeTrack(track, duration) {
     line: { step: +(((track.t[track.t.length - 1] - track.t[0]) / Math.max(1, track.t.length - 1)) * 3 || 0.032).toFixed(4), t0: +(track.t[0] ?? 0).toFixed(3), v: line },
   };
 }
+
+// ---------------------------------------------------------------- noise gate
+
+// Decides which frames are your voice. It follows the room's background level, but only
+// rises on frames with no clear pitch, so a long sung phrase can't raise the bar above
+// your own voice. The lowest bar is set for quiet phone mics.
+export function makeGate() {
+  let floor = 0.002;
+  return (r) => {
+    const pitched = r.freq > 0 && r.aperiodicity < 0.3;
+    if (r.rms < floor) floor = r.rms * 0.5 + floor * 0.5;
+    else if (!pitched) floor = Math.min(floor * 1.002, 0.012);
+    const gate = Math.max(floor * 2.5, 0.003);
+    return { voiced: pitched && r.rms > gate, pitched, gate };
+  };
+}

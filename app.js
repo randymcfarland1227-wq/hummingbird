@@ -1,7 +1,7 @@
 import {
-  detectPitch, freqToMidi, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
+  detectPitch, freqToMidi, makeGate, segmentNotes, estimateKey, estimateTempo, keyChords, chordsForNote,
   scalePcs, keyName, noteName, pcName, analyzeTrack, midiToFreq,
-} from './analysis.js?v=3';
+} from './analysis.js?v=4';
 
 // ---------------------------------------------------------------- setup
 
@@ -53,9 +53,19 @@ document.querySelectorAll('.tabs button').forEach((b) => { b.onclick = () => sho
 // ---------------------------------------------------------------- sound
 
 let ctx = null;
+const AC = window.AudioContext || window.webkitAudioContext;
 function audioCtx() {
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
+  if (!ctx || ctx.state === 'closed') ctx = new AC();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  return ctx;
+}
+// A fresh audio engine. iPhone can leave an older one paused or silent after the mic opens,
+// a call comes in, or another app uses the mic.
+function freshCtx(rate) {
+  const old = ctx;
+  try { ctx = rate ? new AC({ sampleRate: rate }) : new AC(); } catch { ctx = new AC(); }
+  ctx.resume().catch(() => {});
+  if (old && old.state !== 'closed') old.close().catch(() => {});
   return ctx;
 }
 
@@ -197,7 +207,7 @@ function histOf(notes) {
 const WINDOW = 8; // seconds shown in the pitch roll
 const live = {
   on: false, stream: null, source: null, analyser: null, sink: null, buf: null, raf: 0, wake: null,
-  t0: 0, floor: 0.003, t: [], midi: [], rms: [], archive: [], notes: [],
+  w0: 0, gate: null, health: null, t: [], midi: [], rms: [], archive: [], notes: [],
   keyInfo: { ready: false, needed: 6, heard: 0 }, key: null, pinned: null, tempo: null,
   tapped: 0, taps: [], lastRun: 0, curPc: null, lastVoiced: -1, center: 52, shownNote: '', everVoiced: false, level: 0,
 };
@@ -233,28 +243,24 @@ async function startListening(sample = false) {
     live.sample = true;
   } else {
     try {
-      live.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      live.stream = await openMic(false);
     } catch (err) {
-      micError(err && err.name === 'NotAllowedError'
-        ? 'Microphone access is off. Allow it for this site in your browser settings, then try again.'
-        : 'Couldn\'t start the microphone.');
+      micError(micErrorText(err));
       return false;
     }
-    if (ac.state !== 'running') await ac.resume().catch(() => {});
-    live.source = ac.createMediaStreamSource(live.stream);
     live.sample = false;
+    // The mic is open now. If its sample rate differs from the audio engine's, start a fresh
+    // engine at the mic's rate: on iPhone a mismatch can leave the input silent.
+    const rate = live.stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
+    if (rate && rate !== ac.sampleRate) freshCtx(rate);
+    else if (ac.state !== 'running') await ac.resume().catch(() => {});
+    live.source = null;
   }
-  live.analyser = ac.createAnalyser();
-  live.analyser.fftSize = 2048;
-  live.sink = ac.createGain();
-  live.sink.gain.value = 0;
-  live.source.connect(live.analyser);
-  live.analyser.connect(live.sink).connect(ac.destination); // keeps Safari pulling audio through
-  live.buf = new Float32Array(live.analyser.fftSize);
+  buildGraph();
   live.on = true;
-  live.t0 = ac.currentTime;
+  live.w0 = performance.now() / 1000;
+  live.gate = makeGate();
+  live.health = newHealth();
   resetNotes();
   $('start').hidden = true;
   $('live').hidden = false;
@@ -266,6 +272,141 @@ async function startListening(sample = false) {
 }
 
 let sampleBuf = null;
+
+function openMic(plain) {
+  // Plain asks for the phone's normal voice processing, a fallback if raw input comes back silent.
+  return navigator.mediaDevices.getUserMedia({
+    audio: plain ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+}
+
+function micErrorText(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Hummingbird isn\'t allowed to use the microphone. On iPhone: Settings > Apps > Safari > Microphone, set it to Ask or Allow, then tap the bird again. If you added it to your Home Screen, also try opening it in Safari.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found on this device.';
+  if (name === 'NotReadableError' || name === 'AbortError') return 'Another app is using the microphone (a call, Voice Memos or Siri). Close it, then tap the bird again.';
+  return 'Couldn\'t start the microphone. Tap the bird to try again.';
+}
+
+// Connect the mic (or demo hum) to the pitch reader on the current audio engine.
+function buildGraph() {
+  const ac = ctx;
+  live.analyser?.disconnect();
+  live.sink?.disconnect();
+  if (!live.sample) {
+    live.source?.disconnect();
+    live.source = ac.createMediaStreamSource(live.stream);
+  }
+  live.analyser = ac.createAnalyser();
+  live.analyser.fftSize = 2048;
+  live.sink = ac.createGain();
+  live.sink.gain.value = 0;
+  live.source.connect(live.analyser);
+  live.analyser.connect(live.sink).connect(ac.destination); // keeps Safari pulling audio through
+  live.buf = new Float32Array(live.analyser.fftSize);
+}
+
+// ---- telling apart "no permission", "another app has the mic", "the phone paused audio",
+// "pure silence" and "just quiet", and fixing what can be fixed without a tap.
+function newHealth() {
+  const w = performance.now() / 1000;
+  return { lastCt: -1, ctMovedAt: w, soundAt: w, startAt: w, pitchedAt: -1, mutedAt: -1, resumeAt: 0, fixes: 0, fixing: false, checkAt: 0, level: 0 };
+}
+
+async function autoFix(step) {
+  const h = live.health;
+  h.fixing = true;
+  try {
+    if (step === 'engine') {
+      freshCtx();
+      buildGraph();
+    } else if (step === 'plain') {
+      live.stream?.getTracks().forEach((tr) => tr.stop());
+      live.stream = await openMic(true);
+      buildGraph();
+    }
+  } catch { /* the banner will offer Try again */ }
+  const w = performance.now() / 1000;
+  Object.assign(h, { fixing: false, ctMovedAt: w, soundAt: w, lastCt: -1 });
+}
+
+// Try again: runs inside the tap, so iPhone lets a new audio engine start.
+async function restartMic() {
+  const h = live.health;
+  freshCtx();
+  live.stream?.getTracks().forEach((tr) => tr.stop());
+  h.fixing = true;
+  try {
+    live.stream = await openMic(h.fixes >= 2);
+  } catch (err) {
+    h.fixing = false;
+    showHelp(micErrorText(err), 'bad', true);
+    return;
+  }
+  if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+  buildGraph();
+  Object.assign(live.health, newHealth(), { fixes: h.fixes });
+  live.everVoiced = false;
+}
+$('mic-fix').onclick = () => restartMic();
+
+let helpSig = '';
+function showHelp(text, tone, button) {
+  const sig = text ? text + tone + button : '';
+  if (sig === helpSig) return;
+  helpSig = sig;
+  $('mic-help').hidden = !text;
+  if (!text) return;
+  $('mic-help').classList.toggle('bad', tone === 'bad');
+  $('mic-help-text').textContent = text;
+  $('mic-fix').hidden = !button;
+}
+
+function checkMic(w, rms, pitched) {
+  const h = live.health;
+  if (live.sample || h.fixing) return;
+  h.level += (rms - h.level) * 0.2;
+  $('mic-meter').style.width = `${Math.min(100, Math.round(Math.sqrt(h.level / 0.05) * 100))}%`;
+  if (w - h.checkAt < 0.25) return;
+  h.checkAt = w;
+  const track = live.stream?.getAudioTracks()[0];
+  const stalled = w - h.ctMovedAt;
+  const silent = w - h.soundAt;
+  const started = w - h.startAt;
+
+  if (!track || track.readyState === 'ended') {
+    return showHelp('The microphone turned off. A call, Siri or another app can take it. Tap Try again to turn it back on.', 'bad', true);
+  }
+  if (track.muted) {
+    if (h.mutedAt < 0) h.mutedAt = w;
+    if (w - h.mutedAt > 1) return showHelp('Another app is using the microphone right now, like a call, Voice Memos or Siri. Close it, then tap Try again.', 'bad', true);
+  } else h.mutedAt = -1;
+
+  if (stalled > 0.6) {
+    // The phone paused the audio engine (it does this after calls, Siri, or switching apps).
+    if (w - h.resumeAt > 1) { h.resumeAt = w; ctx.resume().catch(() => {}); }
+    if (stalled > 2.5 && h.fixes < 1) { h.fixes++; autoFix('engine'); return; }
+    if (stalled > 2.5) return showHelp('Your phone paused the audio. Tap Try again to wake the microphone.', 'bad', true);
+    return;
+  }
+  if (silent > 2 && started > 2) {
+    // The mic is on but sending pure digital silence: try a fresh engine, then normal voice processing.
+    if (h.fixes < 1) { h.fixes++; autoFix('engine'); return; }
+    if (h.fixes < 2) { h.fixes++; autoFix('plain'); return; }
+    return showHelp('The microphone is on but sending only silence. Make sure no other app (a call, Voice Memos, Siri) is using it, then tap Try again.', 'bad', true);
+  }
+  if (!live.everVoiced && started > 4) {
+    if (h.level < 0.003) return showHelp('The microphone hears almost nothing. Hold the phone closer or sing a little louder.', 'warn', false);
+    return showHelp('I can hear sound, but not a clear note yet. Hum or sing one steady note.', 'warn', false);
+  }
+  showHelp('');
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && live.on && ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+});
 
 function micError(text) {
   const el = $('mic-err');
@@ -291,6 +432,8 @@ function stopListening() {
   live.analyser?.disconnect();
   live.sink?.disconnect();
   live.stream = null;
+  live.analyser = null;
+  showHelp('');
   live.wake?.release?.().catch(() => {});
   live.wake = null;
   $('live').hidden = true;
@@ -314,13 +457,21 @@ function resetNotes() {
 function tick() {
   live.raf = requestAnimationFrame(tick);
   const ac = ctx;
+  if (!live.analyser || !ac) return;
+  const w = performance.now() / 1000;
+  const h = live.health;
+  // The note clock runs on the page's own timer, so it keeps going even if the phone pauses audio.
+  const now = w - live.w0;
+  if (h && ac.currentTime !== h.lastCt) { h.lastCt = ac.currentTime; h.ctMovedAt = w; }
   live.analyser.getFloatTimeDomainData(live.buf);
+  let peak = 0;
+  for (let i = 0; i < live.buf.length; i += 4) { const v = Math.abs(live.buf[i]); if (v > peak) peak = v; }
+  if (h && peak > 1e-7) h.soundAt = w;
   const r = detectPitch(live.buf, ac.sampleRate);
-  const now = ac.currentTime - live.t0;
-  // Follow the room's noise level: drops at once, creeps up slowly.
-  live.floor = r.rms < live.floor ? r.rms * 0.5 + live.floor * 0.5 : Math.min(live.floor * 1.002, 0.02);
-  const gate = Math.max(live.floor * 3, 0.006);
-  const voiced = r.freq > 0 && r.rms > gate && r.aperiodicity < 0.3;
+  const fresh = !h || w - h.ctMovedAt < 0.3; // ignore a frozen buffer while audio is paused
+  const g = live.gate(r);
+  const voiced = fresh && g.voiced;
+  if (h) checkMic(w, fresh ? r.rms : 0, g.pitched);
   const m = voiced ? freqToMidi(r.freq) : NaN;
   if (now > (live.t[live.t.length - 1] ?? -1) + 0.004) {
     live.t.push(now); live.midi.push(m); live.rms.push(r.rms);
@@ -328,7 +479,7 @@ function tick() {
   }
   if (voiced) { live.lastVoiced = now; live.everVoiced = true; }
   // Inner circle breathes with how loud you are, so you can see it hears you.
-  live.level += (Math.min(1, r.rms / 0.12) - live.level) * 0.3;
+  live.level += (Math.min(1, Math.sqrt((fresh ? r.rms : 0) / 0.08)) - live.level) * 0.3;
   $('dial-level').style.transform = `scale(${(0.8 + live.level * 0.22).toFixed(3)})`;
   updateNow(now);
   if (now - live.lastRun > 0.2) { live.lastRun = now; analyzeLive(now); }
@@ -369,9 +520,7 @@ function updateNow(now) {
     el.classList.add('faded');
     hero.classList.add('quiet');
     hero.classList.remove('intune');
-    $('now-sub').textContent = !live.everVoiced && now > 4
-      ? "I can't hear you yet. Sing a bit louder or hold the phone closer."
-      : 'Listening…';
+    $('now-sub').textContent = 'Listening…';
   }
 }
 
@@ -570,7 +719,7 @@ async function startRecording() {
   // A new recording starts a fresh read of the key, like Start over.
   live.archive = []; live.t = []; live.midi = []; live.rms = [];
   resetNotes();
-  rec = { mr, chunks, mime: mr.mimeType || mime || 'audio/webm', start: ctx.currentTime - live.t0, t: [], midi: [], rms: [] };
+  rec = { mr, chunks, mime: mr.mimeType || mime || 'audio/webm', start: performance.now() / 1000 - live.w0, t: [], midi: [], rms: [] };
   mr.start();
   $('rec-btn').classList.add('on');
   $('rec-label').textContent = '0:00';
@@ -632,7 +781,7 @@ let worker = null;
 function analyzeInWorker(samples, sampleRate) {
   return new Promise((resolve, reject) => {
     try {
-      worker = worker || new Worker(new URL('./worker.js?v=3', import.meta.url), { type: 'module' });
+      worker = worker || new Worker(new URL('./worker.js?v=4', import.meta.url), { type: 'module' });
     } catch (err) { reject(err); return; }
     const id = uid();
     const copy = new Float32Array(samples);

@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="glow" aria-hidden="true"><i></i><i></i></div>
@@ -44,6 +44,12 @@
 
       <section class="live" id="live" hidden>
         <p class="demo-tag" id="demo-tag" hidden>Demo: this is a recorded hum, not your mic</p>
+
+        <div class="mic-help" id="mic-help" hidden>
+          <span class="mic-meter"><i id="mic-meter"></i></span>
+          <span id="mic-help-text"></span>
+          <button id="mic-fix" hidden>Try again</button>
+        </div>
 
         <div class="stage">
           <div class="hero">
@@ -126,6 +132,6 @@
 
     <div class="toast" id="toast" role="status" hidden></div>
   </div>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

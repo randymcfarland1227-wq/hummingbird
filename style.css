@@ -27,7 +27,7 @@ body.embed { background: transparent; }
 button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
 
-.app { max-width: 760px; margin: 0 auto; padding: max(14px, env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom)); }
+.app { margin: 0; padding: max(14px, env(safe-area-inset-top)) clamp(16px, 2vw, 28px) calc(96px + env(safe-area-inset-bottom)); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; }
 .mark { width: 28px; height: 28px; flex: none; }
@@ -98,7 +98,7 @@ p { line-height: 1.45; }
 .fits b { color: var(--accent-ink); }
 
 .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: center; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: rgb(243 244 246 / 92%); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-top: 1px solid var(--line); }
-body.embed .bar { position: sticky; margin: 14px -16px 0; }
+body.embed .bar { position: sticky; margin: 14px calc(-1 * clamp(16px, 2vw, 28px)) 0; }
 .rec { display: inline-flex; align-items: center; gap: 9px; border: 0; background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 999px; font-weight: 600; }
 .rec .dot { width: 12px; height: 12px; border-radius: 50%; background: #f87171; }
 .rec.on { background: var(--rec); }
@@ -153,3 +153,18 @@ body.embed .bar { position: sticky; margin: 14px -16px 0; }
 
 .link{background:none;border:0;color:var(--accent,#7c3aed);font:inherit;font-weight:500;padding:10px;min-height:44px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .sample-tag{margin:0 0 8px;font-size:14px;color:#6b7280}
+
+/* Wide screens: use the whole width. Note and visualizer on the left, key, tempo and chords on the right. */
+@media (min-width: 960px) {
+  .live:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); column-gap: 14px; align-items: start; }
+  .live > .now { grid-column: 1; grid-row: 1; }
+  .live > .sample-tag { grid-column: 1; grid-row: 2; margin-top: 8px; }
+  .live > .roll { grid-column: 1; grid-row: 3; height: clamp(260px, 42vh, 440px); }
+  .live > .trail { grid-column: 1; grid-row: 4; }
+  .live > .cards { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; }
+  .live > #chord-card { grid-column: 2; grid-row: 3 / span 2; }
+  .live > .bar { grid-column: 1 / -1; }
+  .chords { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .clips { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  .clip-roll { height: 180px; }
+}

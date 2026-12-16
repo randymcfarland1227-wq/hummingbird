@@ -862,3 +862,9 @@ renderKey();
 renderTempo();
 syncAll();
 if (location.hash === '#clips') show('clips');
+
+// ---------------------------------------------------------------- install as an app
+
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !embedded) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* still works without it */ });
+}

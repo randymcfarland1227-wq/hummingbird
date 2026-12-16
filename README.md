@@ -1,4 +1,4 @@
-# Humprint
+# Hummingbird
 
 Hum or sing, and see the note and octave, the key, chords that fit and the tempo, live.
 Record clips and open them later on any device, with their key, tempo, notes and a chord sketch.

@@ -1,6 +1,6 @@
 {
-  "name": "Humprint",
-  "short_name": "Humprint",
+  "name": "Hummingbird",
+  "short_name": "Hummingbird",
   "description": "Hum or sing. See the note, the key, chords that fit and the tempo.",
   "start_url": "./",
   "scope": "./",

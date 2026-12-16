@@ -1,4 +1,4 @@
-// Humprint analysis: pitch (YIN), note segmentation, key (Krumhansl-style profiles),
+// Hummingbird analysis: pitch (YIN), note segmentation, key (Krumhansl-style profiles),
 // chords that fit, and tempo from note onsets. No DOM here, so the same code runs in
 // the browser and in the Node tests.
 

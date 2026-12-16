@@ -5,7 +5,7 @@ import {
 
 // ---------------------------------------------------------------- setup
 
-const HUB = ((() => { try { return localStorage.getItem('humprint-hub'); } catch { return null; } })() || 'https://my-music-hub.randymcfarland1227.workers.dev').replace(/\/$/, '');
+const HUB = ((() => { try { return localStorage.getItem('hummingbird-hub'); } catch { return null; } })() || 'https://my-music-hub.randymcfarland1227.workers.dev').replace(/\/$/, '');
 const API = HUB + '/api/hum-clips';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -567,7 +567,7 @@ const db = (() => {
   let opening = null;
   const open = () => opening || (opening = new Promise((resolve) => {
     try {
-      const req = indexedDB.open('humprint', 1);
+      const req = indexedDB.open('hummingbird', 1);
       req.onupgradeneeded = () => req.result.createObjectStore('clips', { keyPath: 'id' });
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
@@ -596,8 +596,8 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } },
 };
-const pendingDeletes = () => { try { return JSON.parse(store.get('humprint-deletes') || '[]'); } catch { return []; } };
-const setPendingDeletes = (ids) => store.set('humprint-deletes', JSON.stringify(ids));
+const pendingDeletes = () => { try { return JSON.parse(store.get('hummingbird-deletes') || '[]'); } catch { return []; } };
+const setPendingDeletes = (ids) => store.set('hummingbird-deletes', JSON.stringify(ids));
 
 // ---------------------------------------------------------------- sync with the Music Hub
 
